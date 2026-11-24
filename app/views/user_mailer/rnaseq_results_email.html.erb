@@ -15,7 +15,7 @@
     <li>Gene clusters: <%= @clustering["clusters"] %> (silhouette <%= format("%.2f", @clustering["silhouette"]) %>)</li>
   <% end %>
   <% if baseline %>
-    <li>Silhouette reliability check: actual <%= format("%.2f", baseline["actual"]) %>, shuffled baseline <%= format("%.2f", baseline["shuffled_mean"]) %>, difference <%= format("%+.2f", baseline["difference"]) %> (near 0 would mean no better than random patterns)</li>
+    <li>Silhouette reliability check: shuffled baseline <%= format("%.2f", baseline["shuffled_mean"]) %>, difference <%= format("%+.2f", baseline["difference"]) %> (near 0 means no better than random)</li>
   <% end %>
 </ul>
 

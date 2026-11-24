@@ -195,7 +195,7 @@ class UserMailerTest < ActionMailer::TestCase
                                                       "difference" => 0.4082, "shuffles" => 5 }
     message = UserMailer.rnaseq_results_email(rnaseq, [], manifest, [])
     [Nokogiri::HTML(message.html_part.body.decoded).text, message.text_part.body.decoded].each do |text|
-      assert_includes text.squish, "Silhouette reliability check: actual 0.44, shuffled baseline 0.03, difference +0.41"
+      assert_includes text.squish, "Silhouette reliability check: shuffled baseline 0.03, difference +0.41 (near 0 means no better than random)"
     end
   end
 end

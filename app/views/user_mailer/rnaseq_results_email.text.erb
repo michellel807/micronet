@@ -10,12 +10,12 @@ Results
 - Samples analyzed: <%= number_with_delimiter(@manifest["samples"]["in_model"]) %>
 - Genes tested: <%= number_with_delimiter(genes["tested"]) %> of <%= number_with_delimiter(genes["in_input"]) %>
 - Significant genes: <%= number_with_delimiter(genes["significant"]) %><% unless genes["significant_up"].nil? %> (<%= number_with_delimiter(genes["significant_up"]) %> higher and <%= number_with_delimiter(genes["significant_down"]) %> lower in <%= @manifest.dig("contrast", "test_level") %>)<% end %>
-<% if @clustering %>
+<% if @clustering -%>
 - Gene clusters: <%= @clustering["clusters"] %> (silhouette <%= format("%.2f", @clustering["silhouette"]) %>)
-<% end %>
-<% if baseline %>
-- Silhouette reliability check: actual <%= format("%.2f", baseline["actual"]) %>, shuffled baseline <%= format("%.2f", baseline["shuffled_mean"]) %>, difference <%= format("%+.2f", baseline["difference"]) %> (near 0 would mean no better than random patterns)
-<% end %>
+<% end -%>
+<% if baseline -%>
+- Silhouette reliability check: shuffled baseline <%= format("%.2f", baseline["shuffled_mean"]) %>, difference <%= format("%+.2f", baseline["difference"]) %> (near 0 means no better than random)
+<% end -%>
 
 Statistical method: <%= @method %>
 
