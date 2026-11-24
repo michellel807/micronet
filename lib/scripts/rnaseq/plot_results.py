@@ -6,7 +6,8 @@ Usage:
 Reads manifest.json, deseq2_results.tsv, size_factors.tsv and vst_all.tsv from
 RESULTS_DIR and writes pca.pdf and pca_coordinates.tsv beside them, plus
 ma_plot.pdf and volcano_plot.pdf for a two-condition comparison, or
-top_gene_trajectories.pdf (from group_means_vst.tsv) for a time course. When
+top_gene_trajectories.pdf (from group_means_vst.tsv) for a time course with a
+gene-level test (not condition_time_gp, which tests clusters). When
 cluster_genes.py has clustered a time course, also cluster_trajectories.pdf and
 cluster_selection.pdf, and when gp_trajectories.py has fitted curves,
 cluster_gp_curves.pdf (plus cluster_gp_differences.pdf comparing conditions),
@@ -434,7 +435,10 @@ def main(results_dir):
     if manifest.get("status") != "completed":
         raise SystemExit("The differential expression results are incomplete; no plots were drawn.")
     results = read_table(directory / manifest["outputs"]["results"])
-    results["significant"] = results["significant"].astype(str).str.upper().eq("TRUE")
+    # A Gaussian process comparison tests clusters, not genes: its results table has no significance.
+    gene_test = "significant" in results.columns
+    if gene_test:
+        results["significant"] = results["significant"].astype(str).str.upper().eq("TRUE")
     vst = read_table(directory / manifest["outputs"]["vst_all"])
     samples = read_table(directory / manifest["outputs"]["size_factors"])
 
@@ -451,7 +455,10 @@ def main(results_dir):
         plot_time_pca(vst, samples, levels, condition_name, directory)
         means = pd.read_csv(directory / manifest["outputs"]["group_means"], sep="\t", keep_default_na=False, na_values=["NA"])
         means["gene_id"] = means["gene_id"].astype(str)
-        plot_trajectories(results, vst, samples, means, manifest, directory)
+        if gene_test:
+            plot_trajectories(results, vst, samples, means, manifest, directory)
+        else:
+            (directory / OUTPUTS["trajectories"]).unlink(missing_ok=True)
         # Plots that only some runs draw: never leave one from an earlier run.
         for key in ("cluster_trajectories", "cluster_selection", "gp_curves", "gp_differences"):
             (directory / OUTPUTS[key]).unlink(missing_ok=True)

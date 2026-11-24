@@ -1,5 +1,6 @@
 <% genes = @manifest["genes"] %>
 <% baseline = @clustering && @clustering["silhouette_baseline"] %>
+<% differing = @gp_test && Array(@gp_test["differing_clusters"]) %>
 Hello,
 
 Your RNA-seq analysis (Job #<%= @job.job_number %>) is complete.
@@ -8,13 +9,20 @@ Analysis: <%= @question %>
 
 Results
 - Samples analyzed: <%= number_with_delimiter(@manifest["samples"]["in_model"]) %>
+<% if @gp_test -%>
+- Genes clustered: <%= number_with_delimiter(@clustering && @clustering["genes_clustered"]) %> most variable of <%= number_with_delimiter(genes["passed_prefilter"]) %> that passed the low-count filter
+<% else -%>
 - Genes tested: <%= number_with_delimiter(genes["tested"]) %> of <%= number_with_delimiter(genes["in_input"]) %>
 - Significant genes: <%= number_with_delimiter(genes["significant"]) %><% unless genes["significant_up"].nil? %> (<%= number_with_delimiter(genes["significant_up"]) %> higher and <%= number_with_delimiter(genes["significant_down"]) %> lower in <%= @manifest.dig("contrast", "test_level") %>)<% end %>
+<% end -%>
 <% if @clustering -%>
 - Gene clusters: <%= @clustering["clusters"] %> (silhouette <%= format("%.2f", @clustering["silhouette"]) %>)
 <% end -%>
 <% if baseline -%>
 - Silhouette reliability check: shuffled baseline <%= format("%.2f", baseline["shuffled_mean"]) %>, difference <%= format("%+.2f", baseline["difference"]) %> (near 0 means no better than random)
+<% end -%>
+<% if @gp_test -%>
+- Clusters that differ between <%= @manifest.dig("contrast", "test_level") %> and <%= @manifest.dig("contrast", "reference_level") %>: <%= differing.size %> of <%= @clustering && @clustering["clusters"] %><% if differing.any? %> (<%= "cluster".pluralize(differing.size) %> <%= differing.to_sentence %>)<% end %>, q-value below <%= @gp_test["alpha"] %>
 <% end -%>
 
 Statistical method: <%= @method %>

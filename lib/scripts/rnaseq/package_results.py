@@ -3,7 +3,8 @@
 Usage:
     python package_results.py RESULTS_DIR ZIP_PATH --job-number N
 
-Writes significant_genes.tsv and README.txt into RESULTS_DIR, then zips every
+Writes significant_genes.tsv (not for condition_time_gp, which tests gene
+clusters rather than genes) and README.txt into RESULTS_DIR, then zips every
 file in RESULTS_DIR into ZIP_PATH under the folder rnaseq_results_job<N>/.
 """
 import argparse
@@ -14,6 +15,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+GP_TYPE = "condition_time_gp"
 SIGNIFICANT_GENES = "significant_genes.tsv"
 README = "README.txt"
 DESCRIPTIONS = {
@@ -58,6 +60,23 @@ DESCRIPTIONS = {
                       "significant terms in red, with genes in the set / annotated genes in the set at each bar.",
     "cluster_gp_differences.pdf": "One page per cluster: how the test condition's curve differs from the reference's over time, "
                                   "with its 95% band; shaded where the band excludes 0.",
+    "cluster_gp_tests.tsv": "The test of each cluster: genes used (n_genes), log Bayes factor of M1 (a difference) against M0 "
+                            "(none) (log_bf), relabelings used (permutations; exact is TRUE when every possible relabeling "
+                            "was used), p-value, Benjamini-Hochberg q-value, significant, and the first time the "
+                            "difference band excludes 0 (diverges_at; pre_treatment_gap when a treatment time was given).",
+}
+# condition_time_gp files whose content differs from the DESeq2 runs'.
+GP_DESCRIPTIONS = {
+    "deseq2_results.tsv": "Every gene that passed the low-count filter, with its mean normalized count (baseMean). "
+                          "This analysis runs no gene-by-gene test.",
+    "cluster_gp_fits.tsv": "The fitted settings of both models per cluster (model: M0, one shared curve; M1, shared curve "
+                           "plus treatment effect): lengthscale, signal variance, the treatment effect's lengthscale and "
+                           "variance (M1), culture variance (repeated sampling), noise variance, and log-likelihood. "
+                           "lengthscale_at_limit and effect_lengthscale_at_limit are lower or upper when a lengthscale "
+                           "sits on its allowed limit, so the limit rather than the data set how smooth the curve is.",
+    "gene_clusters.tsv": "The cluster of each clustered gene, with its variance across all samples (genes were kept by it) "
+                         "and distance from its cluster's average pattern (small = typical member). Sorted by cluster, "
+                         "most typical genes first.",
 }
 TIME_COURSE_RESULTS = ("Every tested gene: baseMean, the likelihood ratio test statistic (stat), pvalue, padj, significant, "
                        "why padj is missing (padj_na_reason), and log2 fold changes at each time point (log2FC_* columns; "
@@ -121,7 +140,32 @@ def baseline_meaning(difference):
     return "clearly better separated than random patterns"
 
 
-def clustering_lines(clustering):
+def clustering_intro(clustering, selection):
+    """How the genes were chosen and grouped: significant genes by group means (DESeq2 runs),
+    or the most variable genes by their values in every sample (condition_time_gp)."""
+    if not selection:
+        return [
+            "  The significant genes were grouped by the shape of their change over time.",
+            "  1. Each gene's mean expression (vst) in every group (condition and time point) was",
+            "     converted to z-scores (its own mean subtracted, divided by its own standard deviation),",
+            "     so genes with the same pattern group together however highly they are expressed.",
+        ]
+    chosen = (f"the {selection['requested_percent']:g}% you chose" if selection.get("chosen_by") == "user"
+              else "chosen automatically")
+    return [
+        "  The genes were chosen and grouped without using the condition labels, so the labels can be",
+        "  shuffled to test the clusters (CLUSTER TEST below).",
+        *textwrap.wrap(f"1. The {selection['kept']} most variable genes ({selection['percent']:g}% of the "
+                       f"{selection['genes_after_prefilter']} that passed the low-count filter; {chosen}) were kept, "
+                       "ranked by the variance of their vst values across all samples.",
+                       width=94, initial_indent="  ", subsequent_indent="     "),
+        "     Each gene's vst value in every sample was converted to z-scores (its own mean subtracted,",
+        "     divided by its own standard deviation), so genes that rise and fall in the same samples",
+        "     group together however highly they are expressed.",
+    ]
+
+
+def clustering_lines(clustering, selection=None):
     """The CLUSTERS section of the README, or nothing when clustering did not run."""
     if not clustering:
         return []
@@ -135,16 +179,13 @@ def clustering_lines(clustering):
                "  silhouette score (see cluster_selection.pdf).")
     sizes = ", ".join(f"{number}: {size}" for number, size in enumerate(clustering["cluster_sizes"], start=1))
     lines += [
-        "  The significant genes were grouped by the shape of their change over time.",
-        "  1. Each gene's mean expression (vst) in every group (condition and time point) was",
-        "     converted to z-scores (its own mean subtracted, divided by its own standard deviation),",
-        "     so genes with the same pattern group together however highly they are expressed.",
+        *clustering_intro(clustering, selection),
         "  2. k-means clustering (k-means++ starts, 10 restarts, fixed seed, so reruns give the",
         "     same clusters) grouped the patterns. Clusters are numbered by size, largest first.",
         f"  {how}",
         f"  Genes clustered: {clustering['genes_clustered']}"
-        + (f" ({clustering['genes_excluded']} significant genes without a usable pattern were left out)"
-           if clustering.get("genes_excluded") else ""),
+        + (f" ({clustering['genes_excluded']} {'selected' if selection else 'significant'} genes without a usable "
+           "pattern were left out)" if clustering.get("genes_excluded") else ""),
         f"  Cluster sizes: {sizes}",
         f"  Silhouette score: {clustering['silhouette']:.2f} (from -1 to 1; higher means genes sit closer to their own",
         "    cluster than to the next one).",
@@ -225,12 +266,20 @@ def gaussian_process_lines(gp, time_column):
     difference = gp.get("difference")
     if difference:
         test, reference = difference["test_level"], difference["reference_level"]
-        lines += [
-            f"  cluster_gp_differences.pdf shows {test} minus {reference} for each cluster. Where the band",
-            "  excludes 0, the curves differ beyond replicate variation. This describes the clusters; it",
-            "  is not a new significance test (the genes were already selected and grouped using the same",
-            "  data), so treat small differences with caution:",
-        ]
+        if gp.get("test"):
+            lines += [
+                f"  cluster_gp_differences.pdf shows {test} minus {reference} for each cluster (the treatment",
+                "  effect g(t) of model M1, CLUSTER TEST below). Where the band excludes 0, the curves differ",
+                "  beyond replicate variation. Whether a cluster differs at all is decided by the cluster test;",
+                "  these times say when:",
+            ]
+        else:
+            lines += [
+                f"  cluster_gp_differences.pdf shows {test} minus {reference} for each cluster. Where the band",
+                "  excludes 0, the curves differ beyond replicate variation. This describes the clusters; it",
+                "  is not a new significance test (the genes were already selected and grouped using the same",
+                "  data), so treat small differences with caution:",
+            ]
         for number, intervals in difference["intervals"].items():
             if intervals:
                 ranges = "; ".join(f"{interval['direction']} in {test} from {format_time(interval['start'])} to "
@@ -281,7 +330,108 @@ def enrichment_lines(enrichment, directory):
     return lines
 
 
-def readme(manifest, job_number, files, directory=None):
+def gp_analysis_lines(manifest):
+    """The ANALYSIS, GENES and HOW THE RESULTS WERE COMPUTED sections for condition_time_gp."""
+    parameters, genes, samples = manifest["parameters"], manifest["genes"], manifest["samples"]
+    contrast, time = manifest["contrast"], manifest["time"]
+    test = (manifest.get("gaussian_process") or {}).get("test") or {}
+    sampling = manifest.get("sampling") or {}
+    if sampling.get("design") == "repeated":
+        collected = f"each culture (column {sampling['replicate_column']}) was sampled at several time points"
+    else:
+        collected = "each sample is its own culture, harvested once"
+    start = test.get("treatment_start")
+    treatment = ("present from the start (the conditions may differ at every time point)" if start is None
+                 else f"added at {time['column']} {format_time(start)} (samples up to then are an untreated baseline)")
+    groups = ", ".join(f"{level}: {count}" for level, count in samples["per_group"].items())
+    excluded = samples["in_input"] - samples["in_model"]
+    clustered = (manifest.get("clustering") or {}).get("genes_clustered")
+    return [
+        "ANALYSIS",
+        "  Method: Gaussian process comparison of gene clusters (B-GREAT); DESeq2 only normalized the counts",
+        f"  Design formula: {manifest['design']}",
+        f"  Question: {manifest.get('question', '')}",
+        f"  Conditions: {contrast['test_level']} compared with {contrast['reference_level']} (the reference)",
+        f"  Time points ({time['column']}): {', '.join(str(level) for level in time['levels'])}",
+        f"  Sampling: {collected}",
+        f"  Treatment: {treatment}",
+        f"  Samples in the model: {samples['in_model']} ({groups})"
+        + (f"; {excluded} other samples were excluded" if excluded else ""),
+        f"  Significant clusters: q-value < {parameters['alpha']} (see CLUSTER TEST)",
+        "",
+        "GENES",
+        f"  In the count matrix: {genes['in_input']}",
+        f"  Passed the low-count filter (>= {parameters['prefilter']['min_count']} counts in at least "
+        f"{genes['prefilter_min_samples']} samples): {genes['passed_prefilter']}",
+        *([f"  Clustered: {clustered} (the most variable; see CLUSTERS)"] if clustered is not None else []),
+        "  No gene-by-gene test is run in this analysis; the gene clusters are tested instead.",
+        "",
+        "HOW THE RESULTS WERE COMPUTED",
+        "  1. Genes with too few counts were removed.",
+        "  2. DESeq2 estimated size factors and dispersions from all remaining genes. No gene was tested.",
+        f"  3. The variance-stabilizing transformation ({manifest['vst_method']}, blind = "
+        f"{str(parameters['vst_blind']).upper()}) was applied to all remaining genes.",
+        "  4. The most variable genes were grouped into clusters without using the condition labels",
+        "     (CLUSTERS).",
+        "  5. Each cluster was tested for a different course over time between the conditions",
+        "     (CLUSTER TEST).",
+        "",
+    ]
+
+
+def read_tsv(path):
+    with open(path, newline="") as source:
+        return list(csv.DictReader(source, delimiter="\t"))
+
+
+def cluster_test_lines(manifest, directory):
+    """The CLUSTER TEST section of a condition_time_gp README."""
+    gp = manifest.get("gaussian_process") or {}
+    test = gp.get("test")
+    lines = ["", "CLUSTER TEST (B-GREAT)"]
+    if gp.get("status") != "completed" or not test:
+        return lines + [f"  Not tested: {gp.get('reason', 'the cluster test did not run')}"]
+    contrast, column = manifest["contrast"], manifest["time"]["column"]
+    reference, treated = contrast["reference_level"], contrast["test_level"]
+    start = test.get("treatment_start")
+    used = (f"all {test['relabelings']} possible relabelings" if test["exact"]
+            else f"{test['relabelings']} random relabelings of the {test['distinct_relabelings']} possible")
+    lines += [
+        f"  Does each cluster follow a different course over time in {treated} than in {reference}?",
+        "  1. Each sample's value for a cluster is the mean z-score of the cluster's genes (as in the",
+        "     curves above). Two Gaussian process models were fitted to those values:",
+        "       M0, no difference: one curve f(t) for every sample;",
+        f"       M1, a difference: {reference} = f(t) and {treated} = f(t) + g(t), where g(t) is the",
+        "       treatment effect"
+        + ("." if start is None else f", 0 at the treatment time ({column} {format_time(start)})."),
+        *(["     Samples up to the treatment time count as untreated in both conditions."] if start is not None else []),
+        *(["     Each culture also gets its own offset in both models, since its samples move together."]
+          if test.get("sampling_design") == "repeated" else []),
+        "  2. log_bf is the log-likelihood of M1 minus that of M0. M1 has more freedom, so log_bf is",
+        "     almost always above 0 and is not read on its own.",
+        *textwrap.wrap(f"3. The p-value compares it with relabeled data: the condition labels were shuffled among "
+                       f"{test['shuffled_within']}, using {used}. p is the share of relabelings scoring at least "
+                       "as high as the real labels. This is valid because the genes and clusters were chosen "
+                       "without the labels.", width=94, initial_indent="  ", subsequent_indent="     "),
+        f"  4. q-values adjust the clusters' p-values together (Benjamini-Hochberg); significant: q < {test['alpha']:g}.",
+        f"  The smallest p-value these relabelings can give is {test['min_possible_p']:.3g}.",
+        f"  Significant clusters: {test['significant_clusters']} of {(manifest.get('clustering') or {}).get('clusters', '?')}",
+    ]
+    tests_name = manifest.get("outputs", {}).get("gp_tests")
+    if tests_name and (directory / tests_name).is_file():
+        for row in read_tsv(directory / tests_name):
+            verdict = "differs" if row["significant"].upper() == "TRUE" else "no significant difference"
+            when = (f"; the band first excludes 0 at {column} {format_time(row['diverges_at'])}"
+                    if row.get("diverges_at") not in (None, "", "NA") else "")
+            lines.append(f"    Cluster {row['cluster']} ({row['n_genes']} genes): log_bf {float(row['log_bf']):.2f}, "
+                         f"p = {float(row['p_value']):.3g}, q = {float(row['q_value']):.3g}, {verdict}{when}")
+    for warning in test.get("warnings") or []:
+        lines += textwrap.wrap(f"Note: {warning}", width=94, initial_indent="  ", subsequent_indent="    ")
+    return lines
+
+
+def deseq2_analysis_lines(manifest):
+    """The ANALYSIS, GENES and HOW THE RESULTS WERE COMPUTED sections for a DESeq2 test."""
     parameters, genes, samples = manifest["parameters"], manifest["genes"], manifest["samples"]
     time_course = bool(manifest.get("time"))
     significance = f"adjusted p-value (padj) < {parameters['alpha']}"
@@ -294,9 +444,6 @@ def readme(manifest, job_number, files, directory=None):
     excluded = samples["in_input"] - samples["in_model"]
 
     lines = [
-        f"MicroNet RNA-seq results, Job #{job_number}",
-        f"Created {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC",
-        "",
         "ANALYSIS",
         f"  Method: DESeq2 differential expression ({manifest['experiment_type'].replace('_', '-')})",
         f"  Design formula: {manifest['design']}",
@@ -331,14 +478,33 @@ def readme(manifest, job_number, files, directory=None):
         "     transformed together with the whole dataset.",
         "",
     ]
-    lines += clustering_lines(manifest.get("clustering"))
+    return lines
+
+
+def readme(manifest, job_number, files, directory=None):
+    gp_test = manifest["experiment_type"] == GP_TYPE
+    directory = Path(directory) if directory else Path(".")
+    lines = [
+        f"MicroNet RNA-seq results, Job #{job_number}",
+        f"Created {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC",
+        "",
+    ]
+    lines += gp_analysis_lines(manifest) if gp_test else deseq2_analysis_lines(manifest)
+    lines += clustering_lines(manifest.get("clustering"), manifest.get("gene_selection"))
     lines += gaussian_process_lines(manifest.get("gaussian_process"), (manifest.get("time") or {}).get("column", "time"))
-    lines += enrichment_lines(manifest.get("enrichment"), Path(directory) if directory else Path("."))
+    if gp_test:
+        lines += cluster_test_lines(manifest, directory)
+    lines += enrichment_lines(manifest.get("enrichment"), directory)
     lines += [
         "",
         "FILES",
     ]
-    descriptions = {**DESCRIPTIONS, **({"deseq2_results.tsv": TIME_COURSE_RESULTS} if time_course else {})}
+    if gp_test:
+        descriptions = {**DESCRIPTIONS, **GP_DESCRIPTIONS}
+    elif manifest.get("time"):
+        descriptions = {**DESCRIPTIONS, "deseq2_results.tsv": TIME_COURSE_RESULTS}
+    else:
+        descriptions = {**DESCRIPTIONS}
     lines += [f"  {name}\n      {descriptions.get(name, '')}".rstrip() for name in files]
     if manifest.get("warnings"):
         lines += ["", "WARNINGS FROM THE ANALYSIS"] + [f"  - {warning}" for warning in manifest["warnings"]]
@@ -356,6 +522,9 @@ def readme(manifest, job_number, files, directory=None):
         lines += ["  Rasmussen CE, Williams CKI (2006). Gaussian Processes for Machine Learning. MIT Press.",
                   "  Midani FS, Collins J, Britton RA (2021). AMiGA: software for automated analysis of",
                   "  microbial growth assays. mSystems 6:e00508-21."]
+    if (manifest.get("gaussian_process") or {}).get("test"):
+        lines += ["  Tonner PD, Darnell CL, Engelhardt BE, Schmid AK (2017). Detecting differential growth of",
+                  "  microbial populations with Gaussian process regression. Genome Research 27:320-333."]
     if (manifest.get("enrichment") or {}).get("status") == "completed":
         lines += ["  Fisher RA (1922). On the interpretation of chi-squared from contingency tables, and the",
                   "  calculation of P. Journal of the Royal Statistical Society 85:87-94.",
@@ -373,7 +542,10 @@ def main(results_dir, zip_path, job_number):
     if manifest.get("status") != "completed":
         raise SystemExit("The differential expression results are incomplete; nothing was packaged.")
 
-    write_significant_genes(directory, manifest["outputs"]["results"])
+    if manifest.get("experiment_type") == GP_TYPE:
+        (directory / SIGNIFICANT_GENES).unlink(missing_ok=True)
+    else:
+        write_significant_genes(directory, manifest["outputs"]["results"])
     files = sorted({path.name for path in directory.iterdir() if path.is_file()} | {README},
                    key=lambda name: (list(DESCRIPTIONS).index(name) if name in DESCRIPTIONS else len(DESCRIPTIONS), name))
     (directory / README).write_text(readme(manifest, job_number, files, directory))

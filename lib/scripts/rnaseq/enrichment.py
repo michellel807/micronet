@@ -14,7 +14,8 @@ term; description and source are optional. A term cell may list several terms
 separated by ";". Each source (for example GO, KEGG, COG) is tested and
 corrected for multiple testing separately.
 
-For one source, the universe is the genes DESeq2 tested that have at least one
+For one source, the universe is the genes DESeq2 tested (for condition_time_gp,
+every gene that passed the low-count filter) that have at least one
 annotation in that source. With N universe genes, K of them with the term, n
 of them in the set and k in both, the p-value is the one-sided Fisher's exact
 test P(X >= k) for X ~ hypergeometric(N, K, n). Terms with 3 to 500 universe
@@ -173,7 +174,11 @@ def main(results_dir, annotations_path):
         raise SystemExit(str(error))
     results = pd.read_csv(directory / manifest["outputs"]["results"], sep="\t", index_col="gene_id")
     results.index = results.index.astype(str)
-    results["significant"] = results["significant"].astype(str).str.upper().eq("TRUE")
+    # A Gaussian process comparison has no gene-level test; its gene sets are the clusters.
+    if "significant" in results.columns:
+        results["significant"] = results["significant"].astype(str).str.upper().eq("TRUE")
+    else:
+        results["significant"] = False
     clusters = None
     if "gene_clusters" in manifest["outputs"]:
         clusters = pd.read_csv(directory / manifest["outputs"]["gene_clusters"], sep="\t", dtype={"gene_id": str})

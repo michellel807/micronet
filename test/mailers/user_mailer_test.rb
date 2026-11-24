@@ -198,4 +198,38 @@ class UserMailerTest < ActionMailer::TestCase
       assert_includes text.squish, "Silhouette reliability check: shuffled baseline 0.03, difference +0.41 (near 0 means no better than random)"
     end
   end
+
+  test "Gaussian process comparison results report the clusters that differ, not gene counts" do
+    rnaseq = Job.create!(user: @user, status: "Completed", analysis_type: "rnaseq")
+    manifest = {
+      "experiment_type" => "condition_time_gp", "test" => "none",
+      "design" => "~ time (normalization only; conditions are compared by the Gaussian process test)",
+      "question" => "Which gene clusters follow a different course over time in treated than in control (the reference)?",
+      "contrast" => { "variable" => "condition", "test_level" => "treated", "reference_level" => "control" },
+      "time" => { "column" => "time", "levels" => %w[0 6 24] }, "samples" => { "in_model" => 18 },
+      "genes" => { "in_input" => 600, "passed_prefilter" => 599, "prefilter_min_samples" => 3 },
+      "clustering" => { "status" => "completed", "clusters" => 6, "silhouette" => 0.22, "genes_clustered" => 300 },
+      "gaussian_process" => { "status" => "completed", "test" => {
+        "alpha" => 0.05, "significant_clusters" => 2, "differing_clusters" => [1, 4],
+        "warnings" => ["With these replicates there are only 20 distinct ways to relabel the samples."]
+      } }
+    }
+    message = UserMailer.rnaseq_results_email(rnaseq, [], manifest, [])
+    [Nokogiri::HTML(message.html_part.body.decoded).text, message.text_part.body.decoded].each do |part|
+      text = part.squish
+      assert_includes text, "Analysis: Which gene clusters follow a different course over time in treated than in control (the reference)?"
+      assert_includes text, "Genes clustered: 300 most variable of 599 that passed the low-count filter"
+      assert_includes text, "Clusters that differ between treated and control: 2 of 6 (clusters 1 and 4), q-value below 0.05"
+      assert_includes text, "Statistical method: Gaussian process comparison of gene clusters (B-GREAT)"
+      assert_includes text, "Cluster difference test: With these replicates there are only 20 distinct ways"
+      assert_not_includes text, "Genes tested"
+      assert_not_includes text, "Significant genes"
+      assert_not_includes text, "Wald"
+    end
+
+    manifest["gaussian_process"]["test"].merge!("significant_clusters" => 0, "differing_clusters" => [], "warnings" => [])
+    plain = UserMailer.rnaseq_results_email(rnaseq, [], manifest, []).text_part.body.decoded.squish
+    assert_includes plain, "Clusters that differ between treated and control: 0 of 6, q-value below 0.05"
+    assert_not_includes plain, "Please note"
+  end
 end

@@ -1,4 +1,5 @@
-"""Tests for lib/scripts/rnaseq/plot_results.py and package_results.py.
+"""Tests for lib/scripts/rnaseq/plot_results.py and package_results.py (and, for the
+Gaussian process comparison, enrichment.py).
 
 Both read a real deseq2_analysis.R run on simulated data, so these tests need
 Rscript with DESeq2, as installed in the MicroNet Docker image.
@@ -470,6 +471,79 @@ class TimeCourseOutputsTest(unittest.TestCase):
         results.to_csv(directory / "deseq2_results.tsv", sep="\t", index=False)
         result = run_script("plot_results.py", directory)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(RSCRIPT, "Rscript is not installed; run these tests inside the MicroNet Docker image.")
+class GaussianProcessComparisonOutputsTest(unittest.TestCase):
+    """Plots, enrichment and packaging for condition_time_gp, which tests gene clusters, not genes."""
+
+    @classmethod
+    def setUpClass(cls):
+        inputs = Path(WORK.name) / "gp-inputs"
+        experiment = simulation.simulate_time_course(seed=91, n_genes=600)
+        counts, metadata = simulation.write_inputs(experiment, inputs)
+        annotations = inputs / "annotations.tsv"
+        simulation.simulate_annotations(experiment, seed=91).to_csv(annotations, sep="\t", index=False)
+        config = inputs / "config.json"
+        config.write_text(json.dumps({"schema_version": 1, "experiment_type": "condition_time_gp", "reference_level": "control",
+                                      "test_level": "treated", "sampling_design": "independent"}))
+        cls.directory = Path(WORK.name) / "gp-analysis"
+        subprocess.run([RSCRIPT, str(SCRIPTS / "deseq2_analysis.R"), "--counts", str(counts), "--metadata", str(metadata),
+                        "--config", str(config), "--out", str(cls.directory)], check=True, capture_output=True)
+        # A file from an earlier run of another analysis type must not be shipped.
+        (cls.directory / "significant_genes.tsv").write_text("gene_id\tsignificant\n")
+        for script, *arguments in [("cluster_genes.py", "--clusters", 4),
+                                   ("gp_condition_test.py", "--permutations", 99),
+                                   ("enrichment.py", "--annotations", annotations),
+                                   ("plot_results.py",)]:
+            result = run_script(script, cls.directory, *arguments)
+            assert result.returncode == 0, f"{script}: {result.stderr}"
+        cls.zip_path = Path(WORK.name) / "gp-results.zip"
+        result = run_script("package_results.py", cls.directory, cls.zip_path, "--job-number", 11)
+        assert result.returncode == 0, result.stderr
+        cls.readme = (cls.directory / "README.txt").read_text()
+        cls.manifest = json.loads((cls.directory / "manifest.json").read_text())
+
+    def test_the_cluster_plots_are_drawn_and_the_gene_level_plots_are_not(self):
+        for name in ["pca.pdf", "cluster_trajectories.pdf", "cluster_gp_curves.pdf", "cluster_gp_differences.pdf",
+                     "enrichment.pdf"]:
+            self.assertEqual((self.directory / name).read_bytes()[:5], b"%PDF-", name)
+        for name in ["top_gene_trajectories.pdf", "ma_plot.pdf", "volcano_plot.pdf"]:
+            self.assertFalse((self.directory / name).exists(), name)
+
+    def test_the_clusters_are_the_enrichment_gene_sets(self):
+        self.assertEqual(self.manifest["enrichment"]["status"], "completed")
+        sets = set(pd.read_csv(self.directory / "enrichment_results.tsv", sep="\t")["gene_set"])
+        self.assertTrue(sets <= {f"cluster {number}" for number in range(1, 5)}, sets)
+
+    def test_the_zip_has_the_cluster_test_and_no_significant_genes(self):
+        with zipfile.ZipFile(self.zip_path) as archive:
+            names = {Path(name).name for name in archive.namelist()}
+        self.assertIn("cluster_gp_tests.tsv", names)
+        self.assertNotIn("significant_genes.tsv", names)
+        self.assertFalse((self.directory / "significant_genes.tsv").exists())
+
+    def test_readme_explains_the_cluster_test(self):
+        test = self.manifest["gaussian_process"]["test"]
+        self.assertIn("Method: Gaussian process comparison of gene clusters (B-GREAT)", self.readme)
+        self.assertIn("CLUSTER TEST (B-GREAT)", self.readme)
+        self.assertIn("M1, a difference: control = f(t) and treated = f(t) + g(t)", self.readme)
+        self.assertIn("single samples within each time point, using 99 random relabelings", self.readme)
+        self.assertIn(f"Significant clusters: {test['significant_clusters']} of 4", self.readme)
+        tests = pd.read_csv(self.directory / "cluster_gp_tests.tsv", sep="\t")
+        for row in tests.itertuples():
+            self.assertIn(f"Cluster {row.cluster} ({row.n_genes} genes): log_bf {row.log_bf:.2f}", self.readme)
+        self.assertEqual(test["differing_clusters"], list(tests.loc[tests["significant"], "cluster"]))
+        self.assertIn("Tonner PD", self.readme)
+
+    def test_readme_does_not_describe_a_gene_by_gene_test(self):
+        self.assertIn("No gene-by-gene test is run in this analysis", self.readme)
+        self.assertIn("The genes were chosen and grouped without using the condition labels", self.readme)
+        self.assertNotIn("likelihood ratio test", self.readme)
+        self.assertNotIn("adjusted p-value (padj)", self.readme)
+        self.assertNotIn("The significant genes were grouped", self.readme)
+        self.assertNotIn("is not a new significance test", self.readme)
+        self.assertIn("cluster_gp_tests.tsv\n      The test of each cluster", self.readme)
 
 
 if __name__ == "__main__":

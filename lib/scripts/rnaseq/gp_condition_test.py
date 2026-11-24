@@ -593,6 +593,7 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
             "sampling_design": design,
             "shuffled_within": shuffle_description(design, blocks, treatment_start),
             "significant_clusters": int(tests["significant"].sum()),
+            "differing_clusters": [int(number) for number in tests.loc[tests["significant"], "cluster"]],
             "warnings": warnings,
         },
     }

@@ -70,7 +70,9 @@ class UserMailer < ApplicationMailer
     @question = rnaseq_question(manifest)
     @method = rnaseq_method(manifest)
     @clustering = manifest["clustering"] if manifest["clustering"].is_a?(Hash) && manifest["clustering"]["status"] == "completed"
-    @warnings = warnings
+    @gp_test = manifest.dig("gaussian_process", "test") if manifest["experiment_type"] == RnaSeq::Configuration::GP_TYPE
+    # The cluster test's own cautions (such as too few replicates to reach significance) sit beside any stage failures.
+    @warnings = warnings + Array(@gp_test&.dig("warnings")).map { |message| { analysis: "Cluster difference test", message: message } }
     @file_names = file_paths.map { |path| File.basename(path) }
 
     file_paths.each do |file_path|
@@ -99,6 +101,9 @@ class UserMailer < ApplicationMailer
   end
 
   def rnaseq_method(manifest)
+    if manifest["experiment_type"] == RnaSeq::Configuration::GP_TYPE
+      return "Gaussian process comparison of gene clusters (B-GREAT): for each cluster, one curve shared by both conditions was compared with separate curves for #{manifest.dig('contrast', 'test_level')} and #{manifest.dig('contrast', 'reference_level')} by a Bayes factor, calibrated by shuffling the condition labels. DESeq2 only normalized the counts."
+    end
     return "Wald test of the difference between #{manifest.dig('contrast', 'test_level')} and #{manifest.dig('contrast', 'reference_level')} (the reference)." unless manifest["test"] == "likelihood_ratio"
     return "Likelihood ratio test comparing models with and without a condition-by-time interaction." if manifest["contrast"]
     return "Likelihood ratio test comparing a model that includes time with an intercept-only model." if manifest["design"].to_s.match?(/reduced: ~ 1\b/)
