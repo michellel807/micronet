@@ -60,6 +60,7 @@ class RnaSeqPipelineTest < ActiveSupport::TestCase
     clustering = JSON.parse(@job.rnaseq_results_dir.join("manifest.json").read)["clustering"]
     assert_equal "silhouette", clustering["chosen_by"]
     assert_includes 2..10, clustering["clusters"]
+    assert_includes ActionMailer::Base.deliveries.sole.text_part.body.decoded, "Gene clusters: #{clustering['clusters']} (silhouette"
     assert_includes @job.rnaseq_results_dir.join("README.txt").read, "CLUSTERS"
     assert_includes @job.rnaseq_results_dir.join("README.txt").read, "GAUSSIAN PROCESS CURVES"
   end

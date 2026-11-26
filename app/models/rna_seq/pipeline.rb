@@ -166,6 +166,9 @@ module RnaSeq
       status = warnings.present? ? "Completed with warnings" : "Completed"
       return unless transition_from_active(status, end_time: Time.current)
 
+      # Later stages add their sections (clustering, gaussian_process,
+      # enrichment) to manifest.json, so email the final version.
+      @manifest = read_manifest || manifest
       UserMailer.rnaseq_results_email(job, attachments, manifest, warnings).deliver_now
     end
 
