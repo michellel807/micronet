@@ -112,6 +112,12 @@ class CurveFitTest(unittest.TestCase):
         # Measured as unchanged up to 6; the change happens somewhere between 6 and 12.
         self.assertGreater(intervals[0]["start"], 4.0)
 
+    def test_round_significant_keeps_two_significant_figures(self):
+        for value, expected in [(1.939394, 1.9), (20.121212, 20.0), (2.666667, 2.7), (0.0, 0.0),
+                                (168.4, 170.0), (0.04848, 0.048), (-3.14159, -3.1)]:
+            self.assertEqual(gp.round_significant(value), expected, value)
+        self.assertTrue(np.isnan(gp.round_significant(float("nan"))))
+
     def test_differing_intervals_split_by_direction(self):
         curve = pd.DataFrame({"time": np.arange(6.0), "lower": [0.1, 0.2, -1, -2, -3, -1],
                               "upper": [1, 1, 1, -0.5, -0.1, 1]})

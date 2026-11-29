@@ -10,6 +10,7 @@ file in RESULTS_DIR into ZIP_PATH under the folder rnaseq_results_job<N>/.
 import argparse
 import csv
 import json
+import math
 import textwrap
 import zipfile
 from datetime import datetime, timezone
@@ -64,7 +65,8 @@ DESCRIPTIONS = {
     "cluster_gp_tests.tsv": "The test of each cluster: genes used (n_genes), log Bayes factor of M1 (a difference) against M0 "
                             "(none) (log_bf), relabelings used (permutations; exact is TRUE when every possible relabeling "
                             "was used), p-value, Benjamini-Hochberg q-value, significant, and the first time the "
-                            "difference band excludes 0 (diverges_at; pre_treatment_gap when a treatment time was given).",
+                            "difference band excludes 0 (diverges_at, 2 significant figures: an estimate from the curve, "
+                            "not a measured time; pre_treatment_gap when a treatment time was given).",
 }
 # condition_time_gp files whose content differs from the DESeq2 runs'.
 GP_DESCRIPTIONS = {
@@ -224,6 +226,17 @@ def format_time(value):
     return f"{round(float(value), 1):g}"
 
 
+def format_estimate(value, digits=2):
+    """A time estimated from the curve grid, to 2 significant figures (1.939394 -> 1.9,
+    20.12 -> 20, 168.4 -> 170), never in exponent form. Matches round_significant in
+    gp_trajectories.py, which rounds diverges_at in cluster_gp_tests.tsv."""
+    value = float(value)
+    if value == 0 or not math.isfinite(value):
+        return f"{value:g}"
+    rounded = round(value, digits - 1 - math.floor(math.log10(abs(value))))
+    return f"{rounded:g}"
+
+
 def limit_lines(limits, curves):
     """How many curves had their smoothness set by a lengthscale limit (see cluster_gp_fits.tsv)."""
     if not limits or not curves:
@@ -283,8 +296,8 @@ def gaussian_process_lines(gp, time_column):
             ]
         for number, intervals in difference["intervals"].items():
             if intervals:
-                ranges = "; ".join(f"{interval['direction']} in {test} from {format_time(interval['start'])} to "
-                                   f"{format_time(interval['end'])}" for interval in intervals)
+                ranges = "; ".join(f"{interval['direction']} in {test} from {format_estimate(interval['start'])} to "
+                                   f"{format_estimate(interval['end'])}" for interval in intervals)
             else:
                 ranges = "no clear difference"
             lines.append(f"    Cluster {number}: {ranges}")
@@ -422,7 +435,7 @@ def cluster_test_lines(manifest, directory):
     if tests_name and (directory / tests_name).is_file():
         for row in read_tsv(directory / tests_name):
             verdict = "differs" if row["significant"].upper() == "TRUE" else "no significant difference"
-            when = (f"; the band first excludes 0 at {column} {format_time(row['diverges_at'])}"
+            when = (f"; the band first excludes 0 at {column} {format_estimate(row['diverges_at'])}"
                     if row.get("diverges_at") not in (None, "", "NA") else "")
             lines.append(f"    Cluster {row['cluster']} ({row['n_genes']} genes): log_bf {float(row['log_bf']):.2f}, "
                          f"p = {float(row['p_value']):.3g}, q = {float(row['q_value']):.3g}, {verdict}{when}")

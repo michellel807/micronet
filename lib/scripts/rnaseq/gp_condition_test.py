@@ -555,7 +555,8 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
         for name, model in (("M0 (one shared curve)", result["null_fit"]),
                             ("M1 (shared curve + treatment effect)", result["fit"])):
             fits.append({"cluster": number, "model": name, "n_genes": used, "n_points": len(values), **parameter_row(model)})
-        first = intervals[str(number)][0]["start"] if intervals[str(number)] else np.nan
+        # A grid position between measured times: 2 significant figures, not the grid's 6 decimals.
+        first = gp_trajectories.round_significant(intervals[str(number)][0]["start"]) if intervals[str(number)] else np.nan
         rows.append({"cluster": number, "n_genes": used, "log_bf": result["log_bf"], "permutations": len(masks),
                      "exact": exact, "p_value": result["p_value"], "diverges_at": first,
                      **({"pre_treatment_gap": result["pre_treatment_gap"]} if treatment_start is not None else {})})

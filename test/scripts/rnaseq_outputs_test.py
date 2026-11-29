@@ -88,6 +88,11 @@ class TimeAxisTest(unittest.TestCase):
         self.assertEqual(plots.format_padj(0.0), "<1e-300")
         self.assertEqual(plots.format_padj(float("nan")), "NA")
 
+    def test_curve_time_estimates_have_two_significant_figures(self):
+        package = load("rnaseq_package_results", SCRIPTS / "package_results.py")
+        self.assertEqual([package.format_estimate(value) for value in (1.939394, 20.121212, 2.666667, 0, 168.4, 1234.5)],
+                         ["1.9", "20", "2.7", "0", "170", "1200"])
+
     def test_differing_intervals_are_colored_by_direction_and_labeled_once(self):
         import matplotlib.colors as colors
         figure, axes = plots.plt.subplots()

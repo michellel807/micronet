@@ -164,6 +164,15 @@ def difference(test, reference):
                          "lower": value - Z95 * sd, "upper": value + Z95 * sd})
 
 
+def round_significant(value, digits=2):
+    """value to `digits` significant figures (1.939394 -> 1.9, 168.4 -> 170.0); 0 and NaN unchanged.
+    For times read off the curve grid, whose extra decimals are not measured."""
+    value = float(value)
+    if value == 0 or not np.isfinite(value):
+        return value
+    return round(value, digits - 1 - int(np.floor(np.log10(abs(value)))))
+
+
 def differing_intervals(curve):
     """Time ranges where the difference band excludes 0, as [start, end, direction]."""
     direction = np.where(curve["lower"] > 0, 1, np.where(curve["upper"] < 0, -1, 0))

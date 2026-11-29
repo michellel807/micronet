@@ -311,6 +311,8 @@ class ScriptTest(unittest.TestCase):
         tests = pd.read_csv(self.directory / "cluster_gp_tests.tsv", sep="\t")
         self.assertEqual(list(tests.columns), ["cluster", "n_genes", "log_bf", "permutations", "exact", "p_value",
                                                "q_value", "significant", "diverges_at", "pre_treatment_gap"])
+        for value in tests["diverges_at"].dropna():
+            self.assertEqual(value, gp_test.gp_trajectories.round_significant(value), "diverges_at has 2 significant figures")
         self.assertEqual(list(tests["permutations"]), [20, 20, 20])
         self.assertTrue(tests["exact"].all())
         # Only 20 ways to relabel the 24 h samples: p cannot go below 0.05.
