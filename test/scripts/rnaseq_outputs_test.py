@@ -88,6 +88,21 @@ class TimeAxisTest(unittest.TestCase):
         self.assertEqual(plots.format_padj(0.0), "<1e-300")
         self.assertEqual(plots.format_padj(float("nan")), "NA")
 
+    def test_differing_intervals_are_colored_by_direction_and_labeled_once(self):
+        import matplotlib.colors as colors
+        figure, axes = plots.plt.subplots()
+        try:
+            plots.shade_differing_intervals(axes, [{"start": 0, "end": 2, "direction": "higher"},
+                                                   {"start": 5, "end": 8, "direction": "lower"},
+                                                   {"start": 20, "end": 24, "direction": "higher"}], "treated")
+            spans = axes.patches
+            self.assertEqual([colors.to_hex(span.get_facecolor()[:3]) for span in spans],
+                             [plots.HIGHER, plots.LOWER, plots.HIGHER])
+            labels = [span.get_label() for span in spans if not span.get_label().startswith("_")]
+            self.assertEqual(labels, ["treated higher (band above 0)", "treated lower (band below 0)"])
+        finally:
+            plots.plt.close(figure)
+
 
 class PlotResultsTest(unittest.TestCase):
     @classmethod

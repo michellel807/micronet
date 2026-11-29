@@ -59,7 +59,8 @@ DESCRIPTIONS = {
     "enrichment.pdf": "One page per gene set and annotation source: the 15 terms with the lowest adjusted p-values; "
                       "significant terms in red, with genes in the set / annotated genes in the set at each bar.",
     "cluster_gp_differences.pdf": "One page per cluster: how the test condition's curve differs from the reference's over time, "
-                                  "with its 95% band; shaded where the band excludes 0.",
+                                  "with its 95% band; shaded red where the test condition is higher (band above 0) "
+                                  "and blue where it is lower (band below 0).",
     "cluster_gp_tests.tsv": "The test of each cluster: genes used (n_genes), log Bayes factor of M1 (a difference) against M0 "
                             "(none) (log_bf), relabelings used (permutations; exact is TRUE when every possible relabeling "
                             "was used), p-value, Benjamini-Hochberg q-value, significant, and the first time the "

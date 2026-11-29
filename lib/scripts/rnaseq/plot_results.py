@@ -39,6 +39,7 @@ LABELED_GENES = 10
 NOT_SIGNIFICANT = "#9a9a9a"
 HIGHER = "#c0392b"
 LOWER = "#2e6da4"
+DIFFERENCE_CURVE = "#444444"
 CONDITION_COLORS = ["#2e6da4", "#c0392b", "#27ae60", "#8e44ad", "#d68910", "#17a589"]
 TIME_COLORS = "viridis"
 MARKERS = ["o", "s", "^", "D", "v", "P"]
@@ -258,17 +259,30 @@ def plot_gp_curves(curves, points, manifest, directory):
     gp_pages(directory / OUTPUTS["gp_curves"], range(1, manifest["clustering"]["clusters"] + 1), draw)
 
 
+def shade_differing_intervals(axes, intervals, test_level):
+    """Shade where the difference band excludes 0: red where test_level is higher, blue where lower.
+    Each direction is labeled once in the legend."""
+    labeled = set()
+    for interval in intervals:
+        higher = interval["direction"] == "higher"
+        label = f"{test_level} {'higher' if higher else 'lower'} (band {'above' if higher else 'below'} 0)"
+        axes.axvspan(interval["start"], interval["end"], color=HIGHER if higher else LOWER, alpha=0.12,
+                     linewidth=0, label="_nolegend_" if label in labeled else label)
+        labeled.add(label)
+
+
 def plot_gp_differences(differences, manifest, directory):
-    """Test minus reference curve per cluster; lightly shaded where the 95% band excludes 0."""
+    """Test minus reference curve per cluster; shaded by direction where the 95% band excludes 0."""
     difference = manifest["gaussian_process"]["difference"]
     label = f"{difference['test_level']} minus {difference['reference_level']}"
 
     def draw(axes, number):
         curve = differences[differences["cluster"] == number]
         axes.axhline(0, color="black", linewidth=0.8)
+        # Dark grey, so the curve's own band is not mistaken for the blue "lower" shading.
+        axes.set_prop_cycle(color=[DIFFERENCE_CURVE])
         gpplot.draw_gp_curve(axes, curve["time"], curve["difference"], curve["sd"], label)
-        for interval in difference["intervals"].get(str(number), []):
-            axes.axvspan(interval["start"], interval["end"], color=HIGHER, alpha=0.08, linewidth=0)
+        shade_differing_intervals(axes, difference["intervals"].get(str(number), []), difference["test_level"])
         xlabel = gp_time_axis(axes, manifest)
         gpplot.finish_gp_plot(axes, f"Gaussian Process Difference: Cluster {number}", f"{label} (z-score)", xlabel)
 
