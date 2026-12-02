@@ -565,4 +565,81 @@ class RnaSeqFlowTest < ActionDispatch::IntegrationTest
     assert_response :unprocessable_content
     assert_includes response.body, "control at time 48 (0), treated at time 48 (1)"
   end
+
+  # The example sample sheet's samples, after columns of gene information.
+  def gene_info_counts(directory)
+    rows = File.readlines(EXAMPLES.join("counts.tsv"))
+    header, *genes = rows.map { |line| line.chomp.split("\t") }
+    lines = [["chromosome", "start", "locus_tag", "symbol", *header.drop(1)]]
+    genes.each_with_index { |(gene, *counts), index| lines << ["chr#{index % 3}", (index * 100).to_s, gene, "sym#{index / 2}", *counts] }
+    directory.join("info_counts.tsv").tap { |path| File.write(path, lines.map { |line| line.join("\t") }.join("\n") + "\n") }
+  end
+
+  test "a count matrix with gene information columns asks which column holds the gene IDs" do
+    start
+    Dir.mktmpdir do |directory|
+      directory = Pathname.new(directory)
+      gene_info_counts(directory)
+      post rnaseq_upload_path, params: { counts_file: upload_file("info_counts.tsv", directory), metadata_file: upload_file("sample_metadata.tsv") }
+    end
+    assert_redirected_to rnaseq_gene_column_path
+    assert_equal %w[counts_source.tsv metadata.tsv], workspace.rnaseq_input_dir.children.map { |path| path.basename.to_s }.sort
+
+    get rnaseq_configure_path
+    assert_redirected_to rnaseq_gene_column_path
+    get rnaseq_gene_column_path
+    assert_response :success
+    assert_select ".step-name", "Gene IDs"
+    assert_select "[data-gene-id-choices] input[type=radio]", 2
+    assert_select "[data-gene-id-choices] input[value=locus_tag]:not([checked])"
+    assert_select "[data-gene-id-choices] input[value=start]"
+    assert_select "[data-ignored-columns] li", 2
+    assert_includes response.body, "gene00001, gene00002, gene00003"
+
+    post rnaseq_gene_column_path, params: {}
+    assert_response :unprocessable_content
+    assert_includes response.body, "Please choose the column that holds the gene IDs."
+    post rnaseq_gene_column_path, params: { gene_id_column: "symbol" }
+    assert_response :unprocessable_content
+    assert_includes response.body, "cannot be the gene IDs"
+
+    post rnaseq_gene_column_path, params: { gene_id_column: "locus_tag" }
+    assert_redirected_to rnaseq_configure_path
+    counts = workspace.rnaseq_input_dir.join("counts.tsv").read
+    assert counts.start_with?("gene_id\tcontrol_1\t"), counts.lines.first
+    assert_equal EXAMPLES.join("counts.tsv").read.lines.drop(1), counts.lines.drop(1)
+
+    post rnaseq_configure_path, params: { condition_column: "condition", reference_level: "control", test_level: "treated",
+                                          alpha: "0.05", lfc_threshold: "0", lfc_test: "posthoc", samples_in_model: "all" }
+    follow_redirect!
+    assert_select "[data-gene-id-column]", /column locus_tag;\s+ignored columns: chromosome, start, symbol/
+
+    # A new sample sheet keeps the chosen column, and adding annotations checks them against it.
+    post rnaseq_upload_path, params: { metadata_file: upload_file("sample_metadata.tsv"), annotations_file: upload_file("annotations.tsv") }
+    assert_redirected_to rnaseq_configure_path
+    assert_equal "locus_tag", session[:rnaseq_files]["counts_columns"]["gene_id"]
+
+    token = session[:upload_token]
+    post rnaseq_configure_path, params: { condition_column: "condition", reference_level: "control", test_level: "treated",
+                                          alpha: "0.05", lfc_threshold: "0", lfc_test: "posthoc", samples_in_model: "all" }
+    post rnaseq_submit_path
+    job = Job.find_by!(upload_token: token)
+    assert_equal "counts.tsv", job.analysis_config["counts_file"]
+    assert_equal "info_counts.tsv", job.analysis_config["original_filenames"]["counts"]
+  end
+
+  test "a plain count matrix replacing one with gene information columns skips the gene ID step" do
+    start
+    Dir.mktmpdir do |directory|
+      directory = Pathname.new(directory)
+      gene_info_counts(directory)
+      post rnaseq_upload_path, params: { counts_file: upload_file("info_counts.tsv", directory), metadata_file: upload_file("sample_metadata.tsv") }
+    end
+    assert_redirected_to rnaseq_gene_column_path
+    upload_examples
+    assert_equal %w[counts.tsv metadata.tsv], workspace.rnaseq_input_dir.children.map { |path| path.basename.to_s }.sort
+    assert_nil session[:rnaseq_files]["counts_columns"]
+    get rnaseq_gene_column_path
+    assert_redirected_to rnaseq_configure_path
+  end
 end

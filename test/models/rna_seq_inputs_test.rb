@@ -75,7 +75,79 @@ class RnaSeqInputsTest < ActiveSupport::TestCase
 
   test "sample names must match between the files" do
     metadata = METADATA.sub("b3\ttrt\tx\n", "c9\ttrt\tx\n")
-    assert_invalid(/count matrix but not the sample sheet: "b3".*sample sheet but not the count matrix: "c9"/, metadata: metadata)
+    assert_invalid(/sample sheet but not the count matrix: "c9".*columns not in the sample sheet are: "gene_id", "b3"/, metadata: metadata)
+  end
+
+  FISSION_COUNTS = <<~TSV.freeze
+    chromosome\tstart\tend\tstrand\tpombase_id\tsymbol\tbiotype\ta1\ta2\tb1\tb2\tb3
+    I\t1\t5662\t-\tSPAC212.11\ttlh1\tprotein_coding\t10\t0\t5\t7\t3
+    I\t7619\t9274\t+\tSPAC212.09c\tSPAC212.09c\tpseudogene\t1\t2\t3\t4\t5
+    I\t11027\t11556\t+\tSPNCRNA.70\tdup\tncRNA\t9\t9\t9\t9\t9
+    II\t12000\t13000\t+\tSPBC1.01\tdup\tprotein_coding\t0\t1\t0\t1\t0
+  TSV
+
+  test "columns the sample sheet does not list are gene information, and several need a chosen gene ID column" do
+    result = inputs(counts: FISSION_COUNTS)
+    assert_equal %w[a1 a2 b1 b2 b3], result.sample_ids
+    assert_equal %w[chromosome start end strand pombase_id symbol biotype], result.info_columns, "start and end are numbers but not samples"
+    assert result.gene_id_column_needed?
+    assert result.canonical_rewrite_needed?
+
+    summaries = result.info_column_summaries.index_by { |column| column["name"] }
+    assert_equal({ "name" => "pombase_id", "examples" => %w[SPAC212.11 SPAC212.09c SPNCRNA.70], "distinct" => 4, "rows" => 4,
+                   "blank" => 0, "unique" => true }, summaries["pombase_id"])
+    assert_equal [2, false], summaries["chromosome"].values_at("distinct", "unique")
+    assert_equal [3, false], summaries["symbol"].values_at("distinct", "unique")
+    assert summaries["start"]["unique"], "a unique numeric column can still be chosen"
+  end
+
+  test "a chosen gene ID column is checked and the counts are rewritten as gene_id and samples" do
+    counts_path = @directory.join("counts.tsv")
+    metadata_path = @directory.join("metadata.tsv")
+    File.write(counts_path, FISSION_COUNTS)
+    File.write(metadata_path, METADATA)
+
+    chosen = RnaSeq::Inputs.new(counts_path, metadata_path, gene_id_column: "pombase_id")
+    assert_not chosen.gene_id_column_needed?
+    assert_equal %w[chromosome start end strand symbol biotype], chosen.ignored_columns
+    canonical = @directory.join("canonical.tsv")
+    chosen.write_canonical_counts(canonical)
+    assert_equal "gene_id\ta1\ta2\tb1\tb2\tb3\nSPAC212.11\t10\t0\t5\t7\t3\n", canonical.read.lines.first(2).join
+    rewritten = RnaSeq::Inputs.new(canonical, metadata_path)
+    assert_equal "gene_id", rewritten.gene_id_column
+    assert_not rewritten.canonical_rewrite_needed?
+    assert_equal 4, rewritten.genes_passing_prefilter(%w[a1 a2 b1 b2 b3], 0)
+
+    error = assert_raises(RnaSeq::Inputs::Invalid) { RnaSeq::Inputs.new(counts_path, metadata_path, gene_id_column: "symbol") }
+    assert_match(/"symbol" cannot be the gene IDs.*values repeat, for example "dup"/, error.message)
+    error = assert_raises(RnaSeq::Inputs::Invalid) { RnaSeq::Inputs.new(counts_path, metadata_path, gene_id_column: "a1") }
+    assert_match(/no column named "a1" besides the samples/, error.message)
+  end
+
+  test "annotations are matched against the chosen gene ID column only" do
+    annotations = "gene_id\tterm\nSPAC212.11\tA\n"
+    assert_nil inputs(counts: FISSION_COUNTS, annotations: annotations).annotation_summary, "not checked before the choice"
+    counts_path = @directory.join("counts.tsv")
+    result = RnaSeq::Inputs.new(counts_path, @directory.join("metadata.tsv"), @directory.join("annotations.tsv"), gene_id_column: "pombase_id")
+    assert_equal 1, result.annotation_summary["genes_matched"]
+  end
+
+  test "count columns left out of the sample sheet are ignored and the prefilter counts only chosen samples" do
+    metadata = "sample\tcondition\na1\tctrl\na2\tctrl\nb1\ttrt\nb2\ttrt\n"
+    result = inputs(metadata: metadata)
+    assert_equal %w[a1 a2 b1 b2], result.sample_ids
+    assert_equal %w[gene_id b3], result.info_columns
+    assert result.gene_id_column_needed?
+    assert_equal 1, RnaSeq::Inputs.new(@directory.join("counts.tsv"), @directory.join("metadata.tsv"), gene_id_column: "gene_id")
+                                  .genes_passing_prefilter(%w[a1 a2 b1 b2], 1), "only g1 has 10 reads in a sample"
+  end
+
+  test "one gene ID column needs no choice or rewrite" do
+    result = inputs
+    assert_equal "gene_id", result.gene_id_column
+    assert_not result.gene_id_column_needed?
+    assert_not result.canonical_rewrite_needed?
+    assert_empty result.ignored_columns
   end
 
   test "counts must be raw whole numbers" do
@@ -96,7 +168,7 @@ class RnaSeqInputsTest < ActiveSupport::TestCase
     assert_invalid(/duplicate sample columns: "a1"/, counts: COUNTS.sub("\ta2\t", "\ta1\t"))
     assert_invalid(/more than once: "a1"/, metadata: METADATA.sub("a2\tctrl", "a1\tctrl"))
     assert_invalid(/empty value for sample "a2"/, metadata: METADATA.sub("a2\tctrl\ty", "a2\t\ty"))
-    assert_invalid(/at least 4 sample columns/, counts: "gene_id\ta1\ta2\ng1\t1\t2\n")
+    assert_invalid(/at least 4 sample columns/, counts: "gene_id\ta1\ta2\ng1\t1\t2\n", metadata: "sample\tcondition\na1\tctrl\na2\ttrt\n")
   end
 
   test "empty and missing files are reported" do

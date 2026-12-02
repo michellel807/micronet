@@ -172,3 +172,12 @@
   display: block;
   margin: 0.25rem 0 0.75rem;
 }
+
+.rnaseq-ignored {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  color: var(--tx-2);
+  font-size: var(--text-body);
+}
+
+.rnaseq-ignored li { margin: 2px 0; }

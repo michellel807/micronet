@@ -1,0 +1,64 @@
+<% content_for :title, "RNA-seq: Gene IDs" %>
+<% content_for :head do %>
+  <%= stylesheet_link_tag "parameter", "rnaseq", "data-turbo-track": "reload" %>
+<% end %>
+
+<% summaries = @inputs.info_column_summaries %>
+<% choices = summaries.select { |column| column["unique"] } %>
+<% others = summaries.reject { |column| column["unique"] } %>
+
+<div class="parameterscreen rnaseq">
+  <%= render "layouts/header" %>
+
+  <div class="column skinny">
+    <%= render "layouts/stepper", current_step: rnaseq_step("Gene IDs"), steps: rnaseq_steps %>
+
+    <h1>RNA-seq: Which column has the gene IDs?</h1>
+    <p>Your count matrix <strong><%= @files.dig("original", "counts") %></strong> has <%= @inputs.sample_ids.length %> sample columns named in the sample sheet
+      and <%= summaries.length %> other columns. Choose the one that holds the gene IDs. The analysis uses only that column and the samples; the other columns are ignored.</p>
+
+    <% if flash[:alert].present? %>
+      <div class="rnaseq-alert" role="alert"><%= flash[:alert] %></div>
+    <% end %>
+
+    <%= form_with url: rnaseq_gene_column_path, method: :post, class: "rnaseq-form" do %>
+      <div class="general-white-block">
+        <% if choices.any? %>
+          <fieldset class="rnaseq-radios" data-gene-id-choices>
+            <legend class="ds-label">Gene ID column</legend>
+            <% choices.each do |column| %>
+              <label>
+                <%= radio_button_tag :gene_id_column, column["name"], @chosen == column["name"] %>
+                <strong><%= column["name"].presence || "(unnamed first column)" %></strong>
+                — <%= column["examples"].join(", ") %><%= ", …" if column["rows"] > column["examples"].length %>
+                (<%= number_with_delimiter(column["distinct"]) %> different values)
+              </label>
+            <% end %>
+          </fieldset>
+          <p class="rnaseq-hint">Only columns where every gene has its own value are listed. If you also upload gene annotations, their <code>gene_id</code> values must match this column.</p>
+        <% else %>
+          <div class="rnaseq-alert" role="alert">None of these columns has a different value for every gene, so none can be the gene IDs. Please check the count matrix and upload it again.</div>
+        <% end %>
+
+        <% if others.any? %>
+          <h2>Columns that will be ignored</h2>
+          <p class="rnaseq-hint">These columns repeat values, so they cannot be gene IDs:</p>
+          <ul class="rnaseq-ignored" data-ignored-columns>
+            <% others.each do |column| %>
+              <li><strong><%= column["name"].presence || "(unnamed)" %></strong> — <%= column["examples"].join(", ") %>
+                (<%= number_with_delimiter(column["distinct"]) %> different values<%= ", #{number_with_delimiter(column['blank'])} blank" if column["blank"].positive? %>)</li>
+            <% end %>
+          </ul>
+          <p class="rnaseq-hint">If one of these is a sample you meant to analyze, add it to the sample sheet and upload the sample sheet again.</p>
+        <% end %>
+      </div>
+
+      <div class="rnaseq-actions">
+        <%= link_to "Back", rnaseq_upload_path, class: "ds-btn ds-btn-secondary ds-btn-back" %>
+        <%= submit_tag "Continue", class: "ds-btn ds-btn-accent ds-btn-next", disabled: choices.empty? %>
+      </div>
+    <% end %>
+  </div>
+
+  <%= render "layouts/footer" %>
+</div>

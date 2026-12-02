@@ -9,8 +9,14 @@ class RnaSeqController < ApplicationController
 
   before_action :require_upload_workspace, except: :example
   before_action :require_rnaseq_session, except: :example
+  # A count matrix with gene information columns besides the gene IDs is kept
+  # as uploaded (counts_source_file) and, once the user picks the gene ID
+  # column, rewritten as gene_id + samples under this name for the analysis.
+  CANONICAL_COUNTS = "counts.tsv".freeze
+
   before_action :load_inputs, only: %i[configure save_configuration review gp_gene_count]
-  helper_method :rnaseq_steps
+  before_action :load_source_inputs, only: %i[gene_column save_gene_column]
+  helper_method :rnaseq_steps, :rnaseq_step
 
   def upload_form
     @files = stored_files
@@ -28,6 +34,30 @@ class RnaSeqController < ApplicationController
       @files = stored_files
       flash.now[:alert] = error
       render :upload, status: :unprocessable_content
+    elsif gene_column_pending?
+      redirect_to rnaseq_gene_column_path
+    else
+      redirect_to rnaseq_configure_path
+    end
+  end
+
+  # Which column of the count matrix holds the gene IDs, for files with
+  # several columns that are not samples. Nothing is preselected the first time.
+  def gene_column
+    @chosen = stored_files.dig("counts_columns", "gene_id")
+  end
+
+  def save_gene_column
+    @chosen = params[:gene_id_column].to_s
+    error = nil
+    lock_upload_workspace do
+      error = @chosen.blank? ? "Please choose the column that holds the gene IDs." : write_gene_column(@chosen)
+    end
+    return if performed?
+
+    if error
+      flash.now[:alert] = error
+      render :gene_column, status: :unprocessable_content
     else
       redirect_to rnaseq_configure_path
     end
@@ -152,9 +182,16 @@ class RnaSeqController < ApplicationController
     { "column" => column, "levels" => @inputs.levels(column).keys }
   end
 
+  # The gene ID step appears only for count matrices that need it.
   def rnaseq_steps
-    [["Upload Files", rnaseq_upload_path], ["Choose Comparison", rnaseq_configure_path],
-     ["Review", rnaseq_review_path], ["Submit", nil]]
+    [["Upload Files", rnaseq_upload_path],
+     (["Gene IDs", rnaseq_gene_column_path] if stored_files["counts_source_file"].present?),
+     ["Choose Comparison", rnaseq_configure_path], ["Review", rnaseq_review_path], ["Submit", nil]].compact
+  end
+
+  # The 1-based position of the named step, for the stepper.
+  def rnaseq_step(name)
+    rnaseq_steps.index { |step_name, _path| step_name == name } + 1
   end
 
   def require_rnaseq_session
@@ -180,6 +217,89 @@ class RnaSeqController < ApplicationController
       (files["annotations_file"].blank? || file_saved?(files["annotations_file"]))
   end
 
+  # The uploaded count matrix needs its gene ID column chosen before the
+  # analysis can read it.
+  def gene_column_pending?(files = stored_files)
+    files["counts_file"].blank? && file_saved?(files["counts_source_file"]) && file_saved?(files["metadata_file"])
+  end
+
+  # The count matrix as uploaded: the source of a rewritten file, or the file itself.
+  def uploaded_counts_path(files)
+    name = files["counts_source_file"].presence || files["counts_file"].presence
+    name && input_dir.join(name)
+  end
+
+  def load_source_inputs
+    files = stored_files
+    unless file_saved?(files["counts_source_file"]) && file_saved?(files["metadata_file"])
+      redirect_to(inputs_saved?(files) ? rnaseq_configure_path : rnaseq_upload_path)
+      return
+    end
+    @files = files
+    @inputs = RnaSeq::Inputs.new(input_dir.join(files["counts_source_file"]), input_dir.join(files["metadata_file"]))
+  rescue RnaSeq::Inputs::Invalid => e
+    redirect_to rnaseq_upload_path, alert: e.message
+  end
+
+  # Checks the chosen column (and the annotation table against it), writes
+  # the rewritten count matrix and records the choice. A different column
+  # clears the chosen comparison. Returns an error message, or nil.
+  def write_gene_column(choice)
+    files = stored_files
+    chosen = RnaSeq::Inputs.new(input_dir.join(files["counts_source_file"]), input_dir.join(files["metadata_file"]),
+                                annotations_path(files), gene_id_column: choice)
+    session.delete(:rnaseq_config) if files.dig("counts_columns", "gene_id") != choice
+    record_gene_column(files, chosen)
+    session[:rnaseq_files] = files
+    nil
+  rescue RnaSeq::Inputs::Invalid => e
+    e.message
+  end
+
+  def record_gene_column(files, chosen)
+    FileUtils.rm_f(input_dir.join(CANONICAL_COUNTS))
+    chosen.write_canonical_counts(input_dir.join(CANONICAL_COUNTS))
+    files["counts_file"] = CANONICAL_COUNTS
+    files["counts_columns"] = { "gene_id" => chosen.gene_id_column, "ignored" => chosen.ignored_columns }
+  end
+
+  # After the count matrix or sample sheet changes: keep a plain file as it
+  # is, or keep the upload as the source and rewrite it once the gene ID
+  # column is known (the only column, or the earlier choice if it still
+  # applies). Otherwise the choice is pending.
+  def arrange_counts(files, prior_choice)
+    metadata = input_dir.join(files["metadata_file"])
+    source = files["counts_source_file"].presence
+    inputs = RnaSeq::Inputs.new(input_dir.join(source || files["counts_file"]), metadata)
+    unless inputs.canonical_rewrite_needed?
+      if source
+        FileUtils.rm_f(input_dir.join(files["counts_file"])) if files["counts_file"].present?
+        plain = "counts#{File.extname(source)}"
+        FileUtils.mv(input_dir.join(source), input_dir.join(plain))
+        files["counts_file"] = plain
+        files.delete("counts_source_file")
+      end
+      files.delete("counts_columns")
+      return
+    end
+
+    unless source
+      source = "counts_source#{File.extname(files['counts_file'])}"
+      FileUtils.mv(input_dir.join(files["counts_file"]), input_dir.join(source))
+      files["counts_source_file"] = source
+    end
+    FileUtils.rm_f(input_dir.join(CANONICAL_COUNTS))
+    files.delete("counts_file")
+    files.delete("counts_columns")
+    choice = inputs.gene_id_column || (prior_choice if inputs.info_columns.include?(prior_choice))
+    return unless choice
+
+    record_gene_column(files, RnaSeq::Inputs.new(input_dir.join(source), metadata, gene_id_column: choice))
+  rescue RnaSeq::Inputs::Invalid
+    # The earlier choice no longer fits (for example its values now repeat): ask again.
+    nil
+  end
+
   def file_saved?(name)
     name.present? && name == File.basename(name) && input_dir.join(name).file?
   end
@@ -189,6 +309,10 @@ class RnaSeqController < ApplicationController
   end
 
   def load_inputs
+    if gene_column_pending?
+      redirect_to rnaseq_gene_column_path, alert: "Please choose which column of the count matrix holds the gene IDs."
+      return
+    end
     unless inputs_saved?
       redirect_to rnaseq_upload_path, alert: "Please upload a count matrix and a sample sheet first."
       return
@@ -210,7 +334,7 @@ class RnaSeqController < ApplicationController
     uploads = FILE_KINDS.keys.index_with { |kind| params["#{kind}_file"] }.select { |_kind, file| file.respond_to?(:original_filename) }
     remove_annotations = params[:remove_annotations] == "1" && !uploads.key?("annotations") && files["annotations_file"].present?
     if uploads.empty? && !remove_annotations
-      return inputs_saved?(files) ? nil : "Please choose a count matrix and a sample sheet to upload."
+      return inputs_saved?(files) || gene_column_pending?(files) ? nil : "Please choose a count matrix and a sample sheet to upload."
     end
 
     FileUtils.mkdir_p(input_dir)
@@ -225,13 +349,21 @@ class RnaSeqController < ApplicationController
       FileUtils.cp(file.path, staged[kind])
     end
 
-    paths = REQUIRED_KINDS.index_with { |kind| staged[kind] || (files["#{kind}_file"].present? && input_dir.join(files["#{kind}_file"])) }
+    paths = {
+      "counts" => staged["counts"] || uploaded_counts_path(files),
+      "metadata" => staged["metadata"] || (files["metadata_file"].present? && input_dir.join(files["metadata_file"]))
+    }
     missing = paths.select { |_kind, path| !path || !path.file? }.keys
     return "Please also upload a #{missing.map { |kind| FILE_KINDS[kind] }.join(' and ')}." if missing.any?
 
     annotations = staged["annotations"] || (remove_annotations ? nil : annotations_path(files))
+    # A kept count matrix keeps its gene ID column, so the annotation table can be checked against it.
+    prior_choice = files.dig("counts_columns", "gene_id") unless staged["counts"]
     begin
-      RnaSeq::Inputs.new(paths["counts"], paths["metadata"], annotations)
+      inputs = RnaSeq::Inputs.new(paths["counts"], paths["metadata"], annotations)
+      if prior_choice && inputs.gene_id_column_needed? && inputs.info_columns.include?(prior_choice)
+        RnaSeq::Inputs.new(paths["counts"], paths["metadata"], annotations, gene_id_column: prior_choice)
+      end
     rescue RnaSeq::Inputs::Invalid => e
       return e.message
     end
@@ -242,11 +374,16 @@ class RnaSeqController < ApplicationController
     end
     staged.each do |kind, path|
       FileUtils.rm_f(input_dir.join(files["#{kind}_file"])) if files["#{kind}_file"].present?
+      if kind == "counts"
+        FileUtils.rm_f(input_dir.join(files.delete("counts_source_file"))) if files["counts_source_file"].present?
+        files.delete("counts_columns")
+      end
       final = "#{kind}#{path.extname}"
       FileUtils.mv(path, input_dir.join(final))
       files["#{kind}_file"] = final
       files["original"][kind] = File.basename(uploads[kind].original_filename.to_s)
     end
+    arrange_counts(files, prior_choice) if staged.key?("counts") || staged.key?("metadata")
     session[:rnaseq_files] = files
     if (staged.keys - ["annotations"]).empty? && session[:rnaseq_config].present?
       config = session[:rnaseq_config].to_h.deep_stringify_keys

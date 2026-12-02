@@ -17,7 +17,7 @@
   <%= render "layouts/header" %>
 
   <div class="column skinny">
-    <%= render "layouts/stepper", current_step: 2, steps: rnaseq_steps %>
+    <%= render "layouts/stepper", current_step: rnaseq_step("Choose Comparison"), steps: rnaseq_steps %>
 
     <h1>RNA-seq: Choose Comparison</h1>
     <p>Choose what to test. <%= @inputs.sample_ids.length %> samples in <strong><%= @files.dig("original", "counts") %></strong>.</p>

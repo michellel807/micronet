@@ -19,6 +19,8 @@ Rails.application.routes.draw do
   get '/jobs/:job_id/downloads/figures/:filename', to: 'files#download', as: 'download_job_figure', format: false, constraints: { filename: /[^\/]+/ }
   get  '/rnaseq/upload', to: 'rna_seq#upload_form', as: :rnaseq_upload
   post '/rnaseq/upload', to: 'rna_seq#upload'
+  get  '/rnaseq/gene_column', to: 'rna_seq#gene_column', as: :rnaseq_gene_column
+  post '/rnaseq/gene_column', to: 'rna_seq#save_gene_column'
   get  '/rnaseq/configure', to: 'rna_seq#configure', as: :rnaseq_configure
   post '/rnaseq/configure', to: 'rna_seq#save_configuration'
   get  '/rnaseq/gp_gene_count', to: 'rna_seq#gp_gene_count', as: :rnaseq_gp_gene_count

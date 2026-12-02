@@ -21,16 +21,71 @@ module RnaSeq
     ANNOTATION_COLUMNS = %w[gene_id term].freeze
     ANNOTATION_DEFAULT_SOURCE = "annotation".freeze
 
-    attr_reader :sample_ids, :metadata_columns, :metadata_rows, :annotation_summary
+    attr_reader :sample_ids, :metadata_columns, :metadata_rows, :annotation_summary, :info_columns, :gene_id_column
 
     # annotations_path is optional: a gene annotation table for functional enrichment.
-    def initialize(counts_path, metadata_path, annotations_path = nil)
+    #
+    # The sample sheet decides which count matrix columns are samples; every
+    # other column (gene ID, chromosome, start, symbol, ...) is gene
+    # information. With one such column it holds the gene IDs. With several,
+    # the user picks the gene ID column (gene_id_column); until then
+    # gene_id_column_needed? is true and the annotation table is not checked,
+    # because its IDs can only be matched against a chosen column.
+    def initialize(counts_path, metadata_path, annotations_path = nil, gene_id_column: nil)
       @counts_path = Pathname.new(counts_path)
       @metadata_path = Pathname.new(metadata_path)
-      inspect_counts
+      # The sample sheet is read first because it says which count columns are samples.
+      check_size(@counts_path, "count matrix")
       inspect_metadata
-      check_samples_match
-      inspect_annotations(Pathname.new(annotations_path)) if annotations_path
+      inspect_counts
+      choose_gene_id_column(gene_id_column)
+      inspect_annotations(Pathname.new(annotations_path)) if annotations_path && @gene_id_column
+    end
+
+    # Whether the user still has to choose which column holds the gene IDs.
+    def gene_id_column_needed?
+      @gene_id_column.nil?
+    end
+
+    # Whether the file must be rewritten as gene_id + sample columns before
+    # the analysis reads it (write_canonical_counts): it has columns besides
+    # the gene IDs and samples, or the gene IDs are not the first column.
+    def canonical_rewrite_needed?
+      @info_columns.length > 1 || @info_indexes.first != 0
+    end
+
+    # The info columns that are not the chosen gene ID column.
+    def ignored_columns
+      @info_columns - [@gene_id_column]
+    end
+
+    # For choosing the gene ID column, one entry per info column, in file
+    # order: { "name", "examples" (first values), "distinct", "rows", "blank",
+    # "unique" (every value present and different) }. Reads the whole file.
+    def info_column_summaries
+      @info_column_summaries ||= begin
+        values = @info_indexes.map { [] }
+        each_count_row { |fields| @info_indexes.each_with_index { |index, position| values[position] << fields[index].to_s } }
+        @info_columns.each_with_index.map do |name, position|
+          column = values[position]
+          blank = column.count(&:empty?)
+          distinct = column.uniq.length
+          { "name" => name, "examples" => column.first(3), "distinct" => distinct, "rows" => column.length,
+            "blank" => blank, "unique" => blank.zero? && distinct == column.length }
+        end
+      end
+    end
+
+    # Writes the gene IDs and sample columns, in file order, as a
+    # tab-separated table headed gene_id: the only shape the analysis reads.
+    def write_canonical_counts(path)
+      raise ArgumentError, "Choose the gene ID column first." unless @gene_id_column
+
+      id_index = @info_indexes[@info_columns.index(@gene_id_column)]
+      File.open(path, "w") do |file|
+        file.puts(["gene_id", *@sample_ids].join("\t"))
+        each_count_row { |fields| file.puts([fields[id_index], *fields.values_at(*@sample_indexes)].join("\t")) }
+      end
     end
 
     # Columns a user can compare on or use as covariates.
@@ -78,13 +133,12 @@ module RnaSeq
     # at least min_count reads in at least min_samples of the given samples.
     # Reads the whole count matrix.
     def genes_passing_prefilter(samples, min_samples, min_count: PREFILTER_MIN_COUNT)
-      columns = samples.filter_map { |sample| @sample_ids.index(sample) }.map { |index| index + 1 }
-      delimiter = self.class.delimiter_for(@counts_path)
-      rows = File.foreach(@counts_path, encoding: "bom|utf-8").lazy.reject { |line| line.strip.empty? }.drop(1)
-      rows.count do |line|
-        fields = line.chomp.delete_suffix("\r").split(delimiter, -1)
-        columns.count { |column| unquote(fields[column].to_s).to_i >= min_count } >= min_samples
+      columns = samples.filter_map { |sample| @sample_ids.index(sample) }.map { |index| @sample_indexes[index] }
+      passing = 0
+      each_count_row do |fields|
+        passing += 1 if columns.count { |column| fields[column].to_i >= min_count } >= min_samples
       end
+      passing
     end
 
     def self.delimiter_for(path)
@@ -111,21 +165,38 @@ module RnaSeq
         # Matrices written by R's write.csv omit the gene ID header; the R
         # script accepts them too (read_delimited in lib/scripts/rnaseq/R/io.R).
         header = [""] + header if row_number == 1 && fields.length == header.length + 1
+        split_columns(header) if row_number == 1
         check_count_row(fields, header.length, row_number)
         break if row_number >= COUNT_ROWS_CHECKED
       end
 
       raise Invalid, "The count matrix is empty." if header.nil?
       raise Invalid, "The count matrix has a header row but no genes." if row_number.zero?
+    rescue ArgumentError, Encoding::InvalidByteSequenceError
+      raise Invalid, "The count matrix is not a readable text file. Please upload a tab-separated (.tsv/.txt) or comma-separated (.csv) file."
+    end
 
-      @sample_ids = header.drop(1)
-      raise Invalid, "The count matrix needs at least #{MIN_SAMPLES} sample columns after the gene ID column; it has #{@sample_ids.length}." if @sample_ids.length < MIN_SAMPLES
-      raise Invalid, "The count matrix header has a blank sample name." if @sample_ids.any?(&:blank?)
+    # Sample columns are the header names the sample sheet lists; the rest
+    # are gene information.
+    def split_columns(header)
+      @header = header
+      listed = @metadata_rows.map { |row| row[SAMPLE_COLUMN] }.to_set
+      @sample_indexes = header.each_index.select { |index| listed.include?(header[index]) }
+      @info_indexes = header.each_index.to_a - @sample_indexes
+      @sample_ids = header.values_at(*@sample_indexes)
+      @info_columns = header.values_at(*@info_indexes)
 
       duplicates = duplicates_in(@sample_ids)
       raise Invalid, "The count matrix has duplicate sample columns: #{preview(duplicates)}." if duplicates.any?
-    rescue ArgumentError, Encoding::InvalidByteSequenceError
-      raise Invalid, "The count matrix is not a readable text file. Please upload a tab-separated (.tsv/.txt) or comma-separated (.csv) file."
+      # Mismatched names explain too few samples better than the count does.
+      check_samples_match
+      if @info_columns.empty?
+        raise Invalid, "The count matrix needs a column of gene IDs besides the sample columns. Every column is listed as a sample in the sample sheet."
+      end
+      if @sample_ids.length < MIN_SAMPLES
+        raise Invalid, "The count matrix needs at least #{MIN_SAMPLES} sample columns after the gene ID column; it has #{@sample_ids.length} " \
+                       "named in the sample sheet."
+      end
     end
 
     def check_count_row(fields, width, row_number)
@@ -133,7 +204,7 @@ module RnaSeq
         raise Invalid, "Row #{row_number + 1} of the count matrix has #{fields.length} columns, but the header has #{width}."
       end
 
-      bad = fields.drop(1).find { |value| !value.match?(/\A\d+\z/) }
+      bad = fields.values_at(*@sample_indexes).find { |value| !value.match?(/\A\d+\z/) }
       return unless bad
 
       raise Invalid, "The count matrix must contain raw, non-negative whole-number counts. " \
@@ -168,15 +239,11 @@ module RnaSeq
       raise Invalid, "The sample sheet is not a readable text file. Please upload a tab-separated (.tsv/.txt) or comma-separated (.csv) file."
     end
 
-    # Every gene ID in the count matrix (the first column), read in full.
+    # Every gene ID in the count matrix (the gene ID column), read in full.
     def count_gene_ids
-      delimiter = self.class.delimiter_for(@counts_path)
+      index = @info_indexes[@info_columns.index(@gene_id_column)]
       ids = Set.new
-      File.foreach(@counts_path, encoding: "bom|utf-8").with_index do |line, index|
-        next if index.zero? || line.strip.empty?
-
-        ids << unquote(line.chomp.delete_suffix("\r").split(delimiter, 2).first.to_s)
-      end
+      each_count_row { |fields| ids << fields[index].to_s }
       ids
     end
 
@@ -212,16 +279,58 @@ module RnaSeq
       raise Invalid, "The annotation table is not a readable text file. Please upload a tab-separated (.tsv/.txt) or comma-separated (.csv) file."
     end
 
+    # Every sample in the sample sheet needs a count column. Count columns the
+    # sheet does not list are gene information or samples left out on purpose.
     def check_samples_match
-      listed = @metadata_rows.map { |row| row[SAMPLE_COLUMN] }
-      missing = @sample_ids - listed
-      extra = listed - @sample_ids
-      return if missing.empty? && extra.empty?
+      extra = @metadata_rows.map { |row| row[SAMPLE_COLUMN] } - @sample_ids
+      return if extra.empty?
 
-      problems = []
-      problems << "in the count matrix but not the sample sheet: #{preview(missing)}" if missing.any?
-      problems << "in the sample sheet but not the count matrix: #{preview(extra)}" if extra.any?
-      raise Invalid, "The sample names must match exactly between the two files. Samples #{problems.join('; samples ')}."
+      raise Invalid, "The sample names must match exactly between the two files. Samples in the sample sheet but not the " \
+                     "count matrix: #{preview(extra)}. The count matrix columns not in the sample sheet are: #{preview(@info_columns)}."
+    end
+
+    # One info column holds the gene IDs. Several need the user's choice,
+    # which must name an info column whose values are all present and different.
+    def choose_gene_id_column(chosen)
+      if chosen.blank?
+        @gene_id_column = @info_columns.first if @info_columns.length == 1
+        return
+      end
+
+      unless @info_columns.include?(chosen)
+        raise Invalid, "The count matrix has no column named #{chosen.inspect} besides the samples. Its other columns are: #{preview(@info_columns)}."
+      end
+
+      summary = info_column_summaries.find { |column| column["name"] == chosen }
+      unless summary["unique"]
+        problem = summary["blank"].positive? ? "#{summary['blank']} rows have no value" : "values repeat, for example #{preview(repeated_values(chosen))}"
+        raise Invalid, "The column #{chosen.inspect} cannot be the gene IDs: every gene needs its own ID, but #{problem}."
+      end
+      @gene_id_column = chosen
+    end
+
+    def repeated_values(column)
+      index = @info_indexes[@info_columns.index(column)]
+      values = []
+      each_count_row { |fields| values << fields[index].to_s }
+      duplicates_in(values.reject(&:empty?))
+    end
+
+    # Yields each data row's fields, unquoted. A file whose header lacks the
+    # gene ID column name (R's write.csv) has one more field than its header
+    # names; split_columns already gave that column the blank name.
+    def each_count_row
+      delimiter = self.class.delimiter_for(@counts_path)
+      header_seen = false
+      File.foreach(@counts_path, encoding: "bom|utf-8") do |line|
+        next if line.strip.empty?
+
+        unless header_seen
+          header_seen = true
+          next
+        end
+        yield line.chomp.delete_suffix("\r").split(delimiter, -1).map { |field| unquote(field) }
+      end
     end
 
     def check_size(path, label)

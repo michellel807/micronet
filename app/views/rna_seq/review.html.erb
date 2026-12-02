@@ -7,7 +7,7 @@
   <%= render "layouts/header" %>
 
   <div class="column skinny">
-    <%= render "layouts/stepper", current_step: 3, steps: rnaseq_steps %>
+    <%= render "layouts/stepper", current_step: rnaseq_step("Review"), steps: rnaseq_steps %>
 
     <h1>RNA-seq: Review and Submit</h1>
     <p>Please check your details. When you click "Start My Job," you will receive an email confirming your submission, and another with the results when the analysis finishes.</p>
@@ -24,6 +24,11 @@
 
         <h2>Uploaded files</h2>
         <p><strong>Count matrix:</strong> <%= @files.dig("original", "counts") %> (<%= @inputs.sample_ids.length %> samples)</p>
+        <% if (columns = @files["counts_columns"]) %>
+          <p data-gene-id-column><strong>Gene IDs:</strong> column <code><%= columns["gene_id"] %></code><% if columns["ignored"].any? %>;
+            ignored columns: <%= columns["ignored"].first(8).join(", ") %><%= " and #{columns['ignored'].length - 8} more" if columns["ignored"].length > 8 %><% end %>
+            <%= link_to "Change", rnaseq_gene_column_path %></p>
+        <% end %>
         <p><strong>Sample sheet:</strong> <%= @files.dig("original", "metadata") %></p>
         <% if (annotations = @inputs.annotation_summary) %>
           <p><strong>Gene annotations:</strong> <%= @files.dig("original", "annotations") %>
