@@ -547,7 +547,8 @@ class GaussianProcessComparisonOutputsTest(unittest.TestCase):
         test = self.manifest["gaussian_process"]["test"]
         self.assertIn("Method: Gaussian process comparison of gene clusters (B-GREAT)", self.readme)
         self.assertIn("CLUSTER TEST (B-GREAT)", self.readme)
-        self.assertIn("M1, a difference: control = f(t) and treated = f(t) + g(t)", self.readme)
+        self.assertIn("M1, a difference: control = f(t) - g(t)/2 and treated = f(t) + g(t)/2", self.readme)
+        self.assertIn("swapping which one is the reference gives the\n     same log_bf and p-value", self.readme)
         self.assertIn("single samples within each time point, using 99 random relabelings", self.readme)
         self.assertIn(f"Significant clusters: {test['significant_clusters']} of 4", self.readme)
         tests = pd.read_csv(self.directory / "cluster_gp_tests.tsv", sep="\t")

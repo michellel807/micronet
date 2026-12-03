@@ -149,6 +149,91 @@ class RelabelingTest(unittest.TestCase):
         self.assertEqual(gp_test.permutation_p(9.0, [1.0] * 99, exact=False), 0.01)
 
 
+class SymmetryTest(unittest.TestCase):
+    """Which condition is the reference must not change the score, the p-value or the curves."""
+
+    def test_labels_are_plus_and_minus_one_half_after_the_treatment(self):
+        np.testing.assert_array_equal(gp_test.model_labels(IS_TEST, TIMES, None), np.where(IS_TEST, 0.5, -0.5))
+        labels = gp_test.model_labels(IS_TEST, TIMES, 6.0)
+        np.testing.assert_array_equal(labels[TIMES <= 6], 0.0)
+        np.testing.assert_array_equal(labels[TIMES > 6], np.where(IS_TEST[TIMES > 6], 0.5, -0.5))
+
+    def test_swapping_the_labels_gives_the_same_fit(self):
+        values = simulate(effect=1.5, seed=21)
+        for treatment_start in (None, 6.0):
+            with self.subTest(treatment_start=treatment_start):
+                fits = [gp_test.ShiftFit(TIMES, gp_test.model_labels(labels, TIMES, treatment_start), values,
+                                         treatment_start, 9.0).optimize() for labels in (IS_TEST, ~IS_TEST)]
+                self.assertAlmostEqual(fits[0].log_likelihood, fits[1].log_likelihood, places=6)
+                grid = np.linspace(0, 24, 25)
+                curves, swapped = fits[0].predict(grid), fits[1].predict(grid)
+                np.testing.assert_allclose(curves["test"][0], swapped["reference"][0], atol=1e-5)
+                np.testing.assert_allclose(curves["difference"][0], -swapped["difference"][0], atol=1e-5)
+
+    def test_the_curves_are_half_the_difference_either_side_of_the_average(self):
+        values = simulate(effect=2.0, treatment_start=6.0, seed=22)
+        fit = gp_test.ShiftFit(TIMES, gp_test.model_labels(IS_TEST, TIMES, 6.0), values, 6.0, 9.0).optimize()
+        curves = fit.predict(np.linspace(0, 24, 49))
+        np.testing.assert_allclose(curves["test"][0] - curves["reference"][0], curves["difference"][0], atol=1e-10)
+        self.assertGreater(curves["difference"][0][-1], 1.0)
+
+    def run_both_ways(self, design, treatment_start, permutations, times=TIMES, is_test=IS_TEST, units=None):
+        """test_all with control as the reference, then with the names swapped; returns both tests tables."""
+        genes ={f"g{gene}": 8 + simulate(effect=1.5 if gene < 10 else 0.0, times=times, is_test=is_test, seed=gene)
+                 for gene in range(20)}
+        vst = pd.DataFrame(genes, index=[f"s{index}" for index in range(len(times))]).T
+        samples = pd.DataFrame({"condition": np.where(is_test, "treated", "control"), "time": times.astype(int).astype(str),
+                                "block": "all", "unit": units if units is not None else vst.columns},
+                               index=vst.columns)
+        clusters = pd.DataFrame({"gene_id": list(genes), "cluster": [1 if gene < 10 else 2 for gene in range(20)]})
+        levels = [str(int(time)) for time in np.unique(times)]
+        results = []
+        for reference, test in (("control", "treated"), ("treated", "control")):
+            manifest = {"contrast": {"reference_level": reference, "test_level": test}, "parameters": {"alpha": 0.05},
+                        "time": {"levels": levels, "numeric_values": [float(level) for level in levels]},
+                        "sampling": {"design": design}}
+            results.append(gp_test.test_all(manifest, clusters, vst, samples, treatment_start, permutations))
+        return results
+
+    def assert_same_tests(self, results):
+        first, second = (result[4] for result in results)
+        for column in ("log_bf", "p_value", "q_value", "significant", "diverges_at"):
+            np.testing.assert_allclose(first[column].astype(float), second[column].astype(float), atol=1e-6,
+                                       err_msg=column)
+        first_curves, second_curves = (result[1] for result in results)
+        for condition in ("control", "treated"):
+            np.testing.assert_allclose(first_curves.loc[first_curves["condition"] == condition, "mean"],
+                                       second_curves.loc[second_curves["condition"] == condition, "mean"], atol=1e-5)
+
+    def test_swapping_the_reference_changes_nothing_with_every_relabeling(self):
+        # After 6 h only the 24 h samples are shuffled (20 ways); after 0 h, the 6 and 24 h ones (400 ways).
+        for treatment_start in (6.0, 0.0):
+            with self.subTest(treatment_start=treatment_start):
+                results = self.run_both_ways("independent", treatment_start, 999)
+                self.assertTrue(all(result[5]["test"]["exact"] for result in results))
+                self.assert_same_tests(results)
+
+    def test_swapping_the_reference_changes_nothing_with_random_relabelings(self):
+        results = self.run_both_ways("independent", None, 99)
+        self.assertFalse(results[0][5]["test"]["exact"])
+        self.assert_same_tests(results)
+
+    def test_swapping_the_reference_changes_nothing_with_repeated_sampling(self):
+        times = np.repeat([0.0, 6.0, 24.0], 6)
+        is_test = np.tile([False] * 3 + [True] * 3, 3)
+        units = np.tile([f"{'treated' if index >= 3 else 'control'}_{index % 3}" for index in range(6)], 3)
+        results = self.run_both_ways("repeated", None, 999, times, is_test, units)
+        self.assert_same_tests(results)
+        self.assertEqual(results[0][5]["test"]["min_possible_p"], 2 / 20)
+
+    def test_an_uneven_split_has_no_mirror(self):
+        is_test = np.tile([False] * 2 + [True] * 4, 3)
+        test = self.run_both_ways("independent", 6.0, 999, is_test=is_test)[0][5]["test"]
+        self.assertTrue(test["exact"])
+        self.assertFalse(test["mirror_ties"])
+        self.assertEqual(test["min_possible_p"], 1 / 15)
+
+
 class CalibrationTest(unittest.TestCase):
     """The test finds real differences and is not fooled by noise."""
     TIMES4 = np.repeat([0.0, 6.0, 12.0, 24.0], 6)
@@ -315,16 +400,19 @@ class ScriptTest(unittest.TestCase):
             self.assertEqual(value, gp_test.gp_trajectories.round_significant(value), "diverges_at has 2 significant figures")
         self.assertEqual(list(tests["permutations"]), [20, 20, 20])
         self.assertTrue(tests["exact"].all())
-        # Only 20 ways to relabel the 24 h samples: p cannot go below 0.05.
-        self.assertTrue((tests["p_value"] >= 0.05 - 1e-12).all())
-        self.assertEqual(tests["p_value"][0], 0.05)
-        self.assertGreater(tests["p_value"][1], 0.05)
+        # Only 20 ways to relabel the 24 h samples, 3 of 6 treated, so the real labels' mirror is one of
+        # them and ties with them: p cannot go below 2/20.
+        self.assertTrue((tests["p_value"] >= 0.1 - 1e-12).all())
+        self.assertEqual(tests["p_value"][0], 0.1)
+        self.assertGreater(tests["p_value"][1], 0.1)
         self.assertTrue((tests["q_value"] >= tests["p_value"] - 1e-12).all())
         self.assertFalse(tests["significant"].any())
         test = manifest["gaussian_process"]["test"]
-        self.assertEqual((test["treatment_timing"], test["treatment_start"], test["min_possible_p"]), ("added", 6.0, 0.05))
+        self.assertEqual((test["treatment_timing"], test["treatment_start"], test["min_possible_p"]), ("added", 6.0, 0.1))
+        self.assertTrue(test["mirror_ties"])
         self.assertEqual(len(test["warnings"]), 1)
-        self.assertIn("smallest possible p-value is 0.05", test["warnings"][0])
+        self.assertIn("smallest possible p-value is 0.1,", test["warnings"][0])
+        self.assertIn("its mirror", test["warnings"][0])
         self.assertEqual(manifest["gaussian_process"]["conditions"], ["control", "treated"])
         curves = pd.read_csv(self.directory / "cluster_gp_curves.tsv", sep="\t")
         self.assertEqual(sorted(curves["condition"].unique()), ["control", "treated"])

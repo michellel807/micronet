@@ -17,14 +17,27 @@ Treatment timing is the user's, never guessed from the data:
     treated, and the conditions may differ at every time point;
   - added at time T (--treatment-start T): a test-condition sample counts as
     treated only after T. Samples at or before T are a shared baseline, and
-    the treatment effect is pinned to 0 at T.
+    the difference between the conditions is pinned to 0 at T.
 
 Models.
   M0, no difference: one curve f(t) for every sample (RBF + noise, the Fit of
       gp_trajectories.py). It does not use the labels.
-  M1, a difference: reference = f(t), treated = f(t) + g(t), where g is a
+  M1, a difference: reference = f(t) - g(t)/2, treated = f(t) + g(t)/2, where
+      f is the average course and g, the difference (treated - reference), is a
       second RBF Gaussian process (pinned to 0 at T when T is given).
 Both are fitted by maximum marginal likelihood; log_bf = log L(M1) - log L(M0).
+
+Symmetry. B-GREAT writes M1 as reference = f, treated = f + g, which gives the
+treated condition more freedom than the reference, so swapping which condition
+is the reference changes log_bf. Coding the labels as -1/2 and +1/2 instead
+(model_labels) gives both conditions the same freedom: the covariance depends
+on the labels only through products c c', which do not change when every
+label flips sign. Relabelings are drawn from a labeling that does not depend
+on which condition is the reference (the samples of the alphabetically first
+condition name), so swapping the reference changes neither log_bf nor p.
+When every shuffled group is split evenly, the mirror of the real labels (all
+labels swapped) is one of the relabelings and scores the same, so the
+smallest possible p is 2 / (number of relabelings).
 
 Calibration. M1 has more freedom, so log_bf is almost always above 0 and is
 not read on its own. Its null distribution comes from relabeling, and what
@@ -104,6 +117,14 @@ def effective_labels(is_test, times, treatment_start):
     return (np.asarray(is_test, dtype=bool) & eligible_samples(times, treatment_start)).astype(float)
 
 
+def model_labels(is_test, times, treatment_start):
+    """The label c each sample has in M1: +1/2 for test samples and -1/2 for reference samples
+    after the treatment, 0 at or before it (both conditions then share f). Flipping every
+    label's sign leaves M1's likelihood unchanged (see Symmetry above)."""
+    sign = np.where(np.asarray(is_test, dtype=bool), 0.5, -0.5)
+    return np.where(eligible_samples(times, treatment_start), sign, 0.0)
+
+
 def check_timing(times, is_test, treatment_start):
     """Raises ValueError when the timing leaves nothing to compare."""
     unique = np.unique(times)
@@ -121,7 +142,7 @@ def check_timing(times, is_test, treatment_start):
 # ---- Model M1: shared curve plus a treatment effect --------------------------
 
 def effect_kernel(a, b, lengthscale, variance, treatment_start):
-    """Covariance of the treatment effect g. Pinned to 0 at treatment_start (and before it) when given:
+    """Covariance of the difference g. Pinned to 0 at treatment_start (and before it) when given:
     the RBF covariance conditioned on g(treatment_start) = 0."""
     return effect_kernel_with_derivative(a, b, lengthscale, variance, treatment_start)[0]
 
@@ -142,11 +163,12 @@ def effect_kernel_with_derivative(a, b, lengthscale, variance, treatment_start):
 
 
 class ShiftFit:
-    """reference = f(t), treated = f(t) + g(t); f and g RBF Gaussian processes plus Gaussian noise.
+    """Each sample is f(t) + c g(t) plus Gaussian noise, f and g RBF Gaussian processes and c the
+    sample's label (model_labels: reference = f - g/2, treated = f + g/2, 0 before the treatment).
 
     As in gp_trajectories.Fit, the likelihood is computed exactly from each
     group's mean, count and within-group sum of squares, where a group is the
-    samples sharing a time point and a label (treated when measured or not).
+    samples sharing a time point and a label.
     """
 
     def __init__(self, times, labels, values, treatment_start, minimum_lengthscale, start=None):
@@ -228,24 +250,17 @@ class ShiftFit:
         return -self.negative_log_likelihood(*self.parameters_)
 
     def predict(self, grid):
-        """Posterior mean and sd on grid of f (reference), f + g (treated) and g (the difference)."""
+        """Posterior mean and sd on grid of f - g/2 (reference), f + g/2 (treated) and g (the difference)."""
         lengthscale, signal_variance, effect_lengthscale, effect_variance, noise_variance = self.parameters_
         grid = np.asarray(grid, dtype=float)
         covariance = self.covariance(lengthscale, signal_variance, effect_lengthscale, effect_variance)
         factor = cho_factor(covariance + np.diag(noise_variance / self.n) + 1e-10 * np.eye(len(self.x)), lower=True)
         shared = rbf(grid, self.x, lengthscale, signal_variance)
+        # effect_kernel is 0 at and before the treatment, so there both curves are f.
         effect = effect_kernel(grid, self.x, effect_lengthscale, effect_variance, self.treatment_start) * self.c[None, :]
         effect_prior = np.diag(effect_kernel(grid, grid, effect_lengthscale, effect_variance, self.treatment_start))
-        treated_grid = grid if self.treatment_start is None else grid[grid > self.treatment_start]
-        on = np.isin(grid, treated_grid).astype(float)
-        result = {}
-        for name, cross, prior in (("reference", shared, np.full(len(grid), signal_variance)),
-                                   ("difference", effect, effect_prior),
-                                   ("test", shared + effect * on[:, None], signal_variance + effect_prior * on)):
-            mean = cross @ cho_solve(factor, self.mean_values)
-            variance = prior - np.einsum("ij,ji->i", cross, cho_solve(factor, cross.T))
-            result[name] = (mean, np.sqrt(np.maximum(variance, 0.0)))
-        return result
+        return condition_curves(shared, np.full(len(grid), signal_variance), effect, effect_prior,
+                                factor, self.mean_values)
 
     def lengthscale_limits(self):
         """"lower"/"upper"/"" for the shared and the effect lengthscale (as Fit.lengthscale_limit)."""
@@ -264,6 +279,20 @@ class ShiftFit:
                 "effect_lengthscale_at_limit": effect_limit}
 
 
+def condition_curves(shared, shared_prior, effect, effect_prior, factor, values):
+    """Posterior (mean, sd) of f - g/2 ("reference"), f + g/2 ("test") and g ("difference") on a grid.
+    shared and effect are the grid-by-observation covariances of f and of g with the observations,
+    their priors the grid variances; f and g are independent, so the halves add with weight 1/4."""
+    result = {}
+    for name, cross, prior in (("reference", shared - 0.5 * effect, shared_prior + 0.25 * effect_prior),
+                               ("difference", effect, effect_prior),
+                               ("test", shared + 0.5 * effect, shared_prior + 0.25 * effect_prior)):
+        mean = cross @ cho_solve(factor, values)
+        variance = prior - np.einsum("ij,ji->i", cross, cho_solve(factor, cross.T))
+        result[name] = (mean, np.sqrt(np.maximum(variance, 0.0)))
+    return result
+
+
 class FullFit:
     """For repeated sampling: the same models plus a random offset per culture.
 
@@ -271,7 +300,7 @@ class FullFit:
     [same culture] + noise_variance [same sample]. A culture's samples share
     its offset across time points, so the samples are no longer independent
     and the likelihood uses the full sample-by-sample matrix (a few dozen rows).
-    With effect=False this is M0 (no treatment effect g).
+    With effect=False this is M0 (no difference g).
     """
 
     def __init__(self, times, labels, values, treatment_start, minimum_lengthscale, units, effect=True, start=None):
@@ -364,14 +393,8 @@ class FullFit:
                                                  self.treatment_start))
         else:
             effect, effect_prior = np.zeros((len(grid), len(self.x))), np.zeros(len(grid))
-        result = {}
-        for name, cross, prior in (("reference", shared, np.full(len(grid), named["signal_variance"])),
-                                   ("difference", effect, effect_prior),
-                                   ("test", shared + effect, named["signal_variance"] + effect_prior)):
-            mean = cross @ cho_solve(factor, self.values)
-            variance = prior - np.einsum("ij,ji->i", cross, cho_solve(factor, cross.T))
-            result[name] = (mean, np.sqrt(np.maximum(variance, 0.0)))
-        return result
+        return condition_curves(shared, np.full(len(grid), named["signal_variance"]), effect, effect_prior,
+                                factor, self.values)
 
     def lengthscale_limits(self):
         limits = []
@@ -488,12 +511,18 @@ def test_cluster(values, times, is_test, treatment_start, masks, exact, grid, un
         model = lambda labels: FullFit(times, labels, values, treatment_start, minimum, units, start=start)
 
     def fit(mask):
-        return model(effective_labels(mask, times, treatment_start)).optimize()
+        return model(model_labels(mask, times, treatment_start)).optimize()
+
+    def same_as_real(mask):
+        """The real labels or their mirror (every label's sign flipped), which M1 scores the same."""
+        labels = model_labels(mask, times, treatment_start)
+        return np.array_equal(labels, real_labels) or np.array_equal(-labels, real_labels)
 
     # M0 does not use the labels, so its likelihood is the same for every relabeling.
+    real_labels = model_labels(is_test, times, treatment_start)
     alternative = fit(is_test)
     log_bf = alternative.log_likelihood - shared_log_likelihood
-    null_scores = [log_bf if np.array_equal(mask, is_test) else fit(mask).log_likelihood - shared_log_likelihood
+    null_scores = [log_bf if same_as_real(mask) else fit(mask).log_likelihood - shared_log_likelihood
                    for mask in masks]
     return {"null_fit": null_fit, "fit": alternative, "log_bf": float(log_bf),
             "p_value": permutation_p(log_bf, null_scores, exact), "curves": alternative.predict(grid),
@@ -516,6 +545,11 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
     check_timing(times, is_test, treatment_start)
     vst = vst[names]
 
+    # Relabelings are drawn from the samples of the alphabetically first condition, not from
+    # the test condition's, so swapping the reference draws the same ones. M1 scores a labeling
+    # and its mirror the same, so the masks need not be turned back into test-condition masks.
+    canonical = (samples["condition"].astype(str) == min(reference, test)).to_numpy()
+
     # How the samples were collected decides what may be shuffled; it is the user's
     # answer (recorded by deseq2_analysis.R), never assumed.
     design = (manifest.get("sampling") or {}).get("design")
@@ -523,10 +557,10 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
         if "unit" not in samples.columns:
             raise ValueError("Repeated sampling was chosen, but the samples' cultures were not recorded.")
         units = samples["unit"].astype(str).to_numpy()
-        masks, exact, total = culture_relabelings(is_test, units, blocks, permutations)
+        masks, exact, total = culture_relabelings(canonical, units, blocks, permutations)
     elif design == "independent":
         units = None
-        masks, exact, total = relabelings(is_test, times, blocks, treatment_start, permutations)
+        masks, exact, total = relabelings(canonical, times, blocks, treatment_start, permutations)
     else:
         raise ValueError("The sampling design (independent samples or repeated sampling of cultures) was not given, "
                          "so it is not known which labels can be shuffled.")
@@ -553,7 +587,7 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
         differences.append(delta)
         intervals[str(number)] = gp_trajectories.differing_intervals(delta)
         for name, model in (("M0 (one shared curve)", result["null_fit"]),
-                            ("M1 (shared curve + treatment effect)", result["fit"])):
+                            ("M1 (average curve ± half the difference)", result["fit"])):
             fits.append({"cluster": number, "model": name, "n_genes": used, "n_points": len(values), **parameter_row(model)})
         # A grid position between measured times: 2 significant figures, not the grid's 6 decimals.
         first = gp_trajectories.round_significant(intervals[str(number)][0]["start"]) if intervals[str(number)] else np.nan
@@ -565,11 +599,19 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
     tests.insert(tests.columns.get_loc("p_value") + 1, "q_value", false_discovery_control(tests["p_value"], method="bh"))
     tests.insert(tests.columns.get_loc("q_value") + 1, "significant", tests["q_value"] < alpha)
     fit_table = pd.DataFrame(fits)
-    minimum_p = (1 / total) if exact else 1 / (1 + len(masks))
+    # With every shuffled group split evenly, the mirror of the real labels is one of the
+    # relabelings and ties with them, so the smallest p is 2 / total.
+    # The masks mark the canonical condition, so the real labeling is `canonical` and its mirror is
+    # the one with every sign flipped.
+    mirror = -model_labels(canonical, times, treatment_start)
+    mirror_ties = exact and any(np.array_equal(model_labels(mask, times, treatment_start), mirror) for mask in masks)
+    minimum_p = ((2 if mirror_ties else 1) / total) if exact else 1 / (1 + len(masks))
     warnings = []
     if minimum_p >= alpha:
         unit = "cultures" if design == "repeated" else "samples"
-        warnings.append(f"With these replicates there are only {total} distinct ways to relabel the {unit}, so the "
+        mirrored = (" (each relabeling and its mirror, with every label swapped, score the same)"
+                    if mirror_ties else "")
+        warnings.append(f"With these replicates there are only {total} distinct ways to relabel the {unit}{mirrored}, so the "
                         f"smallest possible p-value is {minimum_p:.3g}, which cannot fall below {alpha:g}. "
                         f"More {'cultures per condition' if design == 'repeated' else 'replicates after the treatment'} "
                         "are needed to find a significant difference.")
@@ -585,12 +627,13 @@ def test_all(manifest, clusters, vst, samples, treatment_start, permutations):
                                   "upper": int((fit_table["lengthscale_at_limit"] == "upper").sum())},
         "difference": {"test_level": test, "reference_level": reference, "intervals": intervals},
         "test": {
-            "method": "approximate Bayes factor (B-GREAT): one shared curve (M0) vs a shared curve plus a "
-                      "treatment effect (M1), calibrated by relabeling samples",
+            "method": "approximate Bayes factor (B-GREAT, symmetric in the two conditions): one shared curve (M0) "
+                      "vs an average curve with the conditions half the difference above and below it (M1), "
+                      "calibrated by relabeling samples",
             "treatment_timing": "from_start" if treatment_start is None else "added",
             "treatment_start": treatment_start,
             "relabelings": len(masks), "distinct_relabelings": total, "exact": exact,
-            "min_possible_p": minimum_p, "alpha": alpha,
+            "min_possible_p": minimum_p, "mirror_ties": bool(mirror_ties), "alpha": alpha,
             "sampling_design": design,
             "shuffled_within": shuffle_description(design, blocks, treatment_start),
             "significant_clusters": int(tests["significant"].sum()),

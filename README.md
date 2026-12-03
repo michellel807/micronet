@@ -143,7 +143,8 @@ the stages are (`RnaSeq::Pipeline#gp_stages`):
    with k-means.
 3. **Cluster difference test** (`gp_condition_test.py`): each sample's value is
    the mean z-score of the cluster's genes. M0 fits one Gaussian process curve
-   to every sample; M1 fits reference = f(t) and test = f(t) + g(t). The score
+   to every sample; M1 fits reference = f(t) - g(t)/2 and test = f(t) + g(t)/2,
+   where f is the average course and g the difference (test - reference). The score
    is log_bf = log L(M1) - log L(M0), and its p-value comes from relabeling the
    samples (all relabelings when there are at most `--permutations`, default
    999, otherwise that many random ones), then Benjamini-Hochberg across
@@ -163,14 +164,19 @@ All three settings below are the user's answers and are never guessed:
   several times; needs a culture column) shuffles whole cultures and adds a
   per-culture offset to both models.
 - **Permutations.** With few replicates there are few distinct relabelings, so
-  the smallest possible p-value is limited (with repeated sampling, 2 cultures
-  per condition: 1/6; 3: 1/20). When it cannot fall below alpha, the results and README say so.
+  the smallest possible p-value is limited. When every shuffled group is split
+  evenly, the real labels' mirror (every label swapped) is one of the
+  relabelings and scores the same, so the floor is 2 / (number of relabelings):
+  with repeated sampling, 2 cultures per condition: 1/3; 3: 1/10. When it
+  cannot fall below alpha, the results and README say so.
 
-Known limitation: M1 is not symmetric in the two conditions, so swapping which
-condition is the reference changes log_bf (on the test datasets by up to about
-2), and in small exact designs can change the p-value. The permutation p-value
-is still valid for the chosen direction. A direction-free score (for example the
-larger of both directions) is a possible future change.
+Symmetry: B-GREAT writes M1 as reference = f, test = f + g, which gives the test
+condition more freedom, so swapping which condition is the reference changed
+log_bf (by up to about 2 on the test datasets) and, in small designs, p. Here
+the labels are coded -1/2 and +1/2 (`model_labels`), which M1's likelihood
+cannot tell from their mirror, and relabelings are drawn from the samples of
+the alphabetically first condition, so swapping the reference changes neither
+log_bf, p, q nor the curves (`SymmetryTest`). It costs no extra fits.
 
 #### Upload formats and labels
 

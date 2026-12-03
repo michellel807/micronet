@@ -74,9 +74,9 @@ DESCRIPTIONS = {
 GP_DESCRIPTIONS = {
     "deseq2_results.tsv": "Every gene that passed the low-count filter, with its mean normalized count (baseMean). "
                           "This analysis runs no gene-by-gene test.",
-    "cluster_gp_fits.tsv": "The fitted settings of both models per cluster (model: M0, one shared curve; M1, shared curve "
-                           "plus treatment effect): lengthscale, signal variance, the treatment effect's lengthscale and "
-                           "variance (M1), culture variance (repeated sampling), noise variance, and log-likelihood. "
+    "cluster_gp_fits.tsv": "The fitted settings of both models per cluster (model: M0, one shared curve; M1, an average curve "
+                           "plus or minus half the difference): lengthscale, signal variance, the difference's "
+                           "lengthscale and variance (M1), culture variance (repeated sampling), noise variance, and log-likelihood. "
                            "lengthscale_at_limit and effect_lengthscale_at_limit are lower or upper when a lengthscale "
                            "sits on its allowed limit, so the limit rather than the data set how smooth the curve is.",
     "gene_clusters.tsv": "The cluster of each clustered gene, with its variance across all samples (genes were kept by it) "
@@ -297,8 +297,8 @@ def gaussian_process_lines(gp, time):
         test, reference = difference["test_level"], difference["reference_level"]
         if gp.get("test"):
             lines += [
-                f"  cluster_gp_differences.pdf shows {test} minus {reference} for each cluster (the treatment",
-                "  effect g(t) of model M1, CLUSTER TEST below). Where the band excludes 0, the curves differ",
+                f"  cluster_gp_differences.pdf shows {test} minus {reference} for each cluster (the",
+                "  difference g(t) of model M1, CLUSTER TEST below). Where the band excludes 0, the curves differ",
                 "  beyond replicate variation. Whether a cluster differs at all is decided by the cluster test;",
                 "  these times say when:",
             ]
@@ -431,12 +431,15 @@ def cluster_test_lines(manifest, directory):
         "  1. Each sample's value for a cluster is the mean z-score of the cluster's genes (as in the",
         "     curves above). Two Gaussian process models were fitted to those values:",
         "       M0, no difference: one curve f(t) for every sample;",
-        f"       M1, a difference: {reference} = f(t) and {treated} = f(t) + g(t), where g(t) is the",
-        "       treatment effect"
-        + ("." if start is None else f", 0 at the treatment time ({column} {with_unit(format_time(start), time)})."),
+        f"       M1, a difference: {reference} = f(t) - g(t)/2 and {treated} = f(t) + g(t)/2, where f(t) is",
+        f"       the average course and g(t) the difference ({treated} - {reference})"
+        + ("." if start is None else ","),
+        *([f"       0 at the treatment time ({column} {with_unit(format_time(start), time)})."] if start is not None else []),
         *(["     Samples up to the treatment time count as untreated in both conditions."] if start is not None else []),
         *(["     Each culture also gets its own offset in both models, since its samples move together."]
           if test.get("sampling_design") == "repeated" else []),
+        "     Both conditions get the same freedom, so swapping which one is the reference gives the",
+        "     same log_bf and p-value.",
         "  2. log_bf is the log-likelihood of M1 minus that of M0. M1 has more freedom, so log_bf is",
         "     almost always above 0 and is not read on its own.",
         *textwrap.wrap(f"3. The p-value compares it with relabeled data: the condition labels were shuffled among "
@@ -444,7 +447,9 @@ def cluster_test_lines(manifest, directory):
                        "as high as the real labels. This is valid because the genes and clusters were chosen "
                        "without the labels.", width=94, initial_indent="  ", subsequent_indent="     "),
         f"  4. q-values adjust the clusters' p-values together (Benjamini-Hochberg); significant: q < {test['alpha']:g}.",
-        f"  The smallest p-value these relabelings can give is {test['min_possible_p']:.3g}.",
+        f"  The smallest p-value these relabelings can give is {test['min_possible_p']:.3g}"
+        + (" (each relabeling and its mirror, with every label swapped, score the same)." if test.get("mirror_ties")
+           else "."),
         f"  Significant clusters: {test['significant_clusters']} of {(manifest.get('clustering') or {}).get('clusters', '?')}",
     ]
     tests_name = manifest.get("outputs", {}).get("gp_tests")
