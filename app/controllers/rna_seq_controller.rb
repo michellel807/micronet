@@ -65,7 +65,8 @@ class RnaSeqController < ApplicationController
 
   def configure
     saved = saved_configuration
-    @form = form_values((saved&.deseq2 || {}).merge(saved&.clustering || {}).merge(saved&.gp_test || {}))
+    @form = form_values((saved&.deseq2 || {}).merge(saved&.clustering || {}).merge(saved&.gp_test || {})
+                          .merge("time_unit" => saved&.time_unit))
   end
 
   # For the configure page's Gaussian process option: how many genes would pass
@@ -92,12 +93,17 @@ class RnaSeqController < ApplicationController
     deseq2, error = build_settings(@form)
     clustering, error = clustering_settings(@form) unless error
     gp_test, error = gp_test_settings(@form) unless error
+    if !error && @form["time_unit"] == "other" && @form["time_unit_other"].blank? &&
+       RnaSeq::Configuration::TIME_TYPES.include?(@form["experiment_type"])
+      error = "Please type the time unit, or choose \"Not specified\"."
+    end
     unless error
       begin
         configuration = RnaSeq::Configuration.new(
           counts_file: stored_files["counts_file"], metadata_file: stored_files["metadata_file"],
           annotation_file: stored_files["annotations_file"],
-          original_filenames: stored_files["original"], deseq2: deseq2, clustering: clustering, gp_test: gp_test
+          original_filenames: stored_files["original"], deseq2: deseq2, clustering: clustering, gp_test: gp_test,
+          time_unit: time_unit_setting(@form)
         )
         session[:rnaseq_config] = configuration.to_h
       rescue RnaSeq::Configuration::Invalid => e
@@ -413,7 +419,7 @@ class RnaSeqController < ApplicationController
     params.permit(:experiment_type, :condition_column, :reference_level, :test_level, :time_column, :subset_level,
                   :alpha, :lfc_threshold, :lfc_test, :samples_in_model, :cluster_genes, :clusters, :silhouette_baseline,
                   :treatment_timing, :treatment_start, :variable_percent, :permutations, :sampling_design, :replicate_column,
-                  covariates: [])
+                  :time_unit, :time_unit_other, covariates: [])
   end
 
   # Values to show on the form: the user's choices on top of the defaults.
@@ -450,8 +456,29 @@ class RnaSeqController < ApplicationController
       "permutations" => values["permutations"].to_s,
       # Never pre-selected: only the user knows how the samples were collected.
       "sampling_design" => values["sampling_design"].to_s,
-      "replicate_column" => values["replicate_column"].to_s
+      "replicate_column" => values["replicate_column"].to_s,
+      **time_unit_form_values(values)
     }
+  end
+
+  # The time unit select and its "other" text box. A saved unit is one of
+  # TIME_UNITS or the user's own word; the form sends a choice and the text.
+  def time_unit_form_values(values)
+    unit = values["time_unit"].to_s.squish
+    other = values["time_unit_other"].to_s.squish
+    if unit == "other" || (unit.present? && RnaSeq::Configuration::TIME_UNITS.exclude?(unit))
+      { "time_unit" => "other", "time_unit_other" => unit == "other" ? other : unit }
+    else
+      { "time_unit" => unit, "time_unit_other" => "" }
+    end
+  end
+
+  # The unit to save: nil when not given or not a time course, else the
+  # chosen unit or the "other" text (Configuration checks the text).
+  def time_unit_setting(form)
+    return unless RnaSeq::Configuration::TIME_TYPES.include?(form["experiment_type"])
+
+    (form["time_unit"] == "other" ? form["time_unit_other"] : form["time_unit"]).presence
   end
 
   def display_number(value)

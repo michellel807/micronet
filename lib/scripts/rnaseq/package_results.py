@@ -1,7 +1,9 @@
 """Package a completed RNA-seq results directory for delivery.
 
 Usage:
-    python package_results.py RESULTS_DIR ZIP_PATH --job-number N
+    python package_results.py RESULTS_DIR ZIP_PATH --job-number N [--time-unit UNIT]
+
+UNIT (for example hours) is named beside times in the README.
 
 Writes significant_genes.tsv (not for condition_time_gp, which tests gene
 clusters rather than genes) and README.txt into RESULTS_DIR, then zips every
@@ -104,6 +106,18 @@ def write_significant_genes(directory, results_name):
                 writer.writerow(row)
 
 
+def with_unit(value, time):
+    """A time value with the user's unit when one was given: "6 hours", else "6"."""
+    unit = (time or {}).get("unit")
+    return f"{value} {unit}" if unit else f"{value}"
+
+
+def time_points_label(time):
+    """The heading of the time point list: "Time points (time, in hours)"."""
+    unit = time.get("unit")
+    return f"Time points ({time['column']}, in {unit})" if unit else f"Time points ({time['column']})"
+
+
 def comparison_lines(manifest):
     """How to read the test and the fold changes, for each experiment type."""
     contrast, time = manifest.get("contrast"), manifest.get("time")
@@ -114,7 +128,7 @@ def comparison_lines(manifest):
 
     levels = ", ".join(str(level) for level in time["levels"])
     lines = [f"  Question: {manifest.get('question', '')}",
-             f"  Time points ({time['column']}), treated as categories: {levels}"]
+             f"  {time_points_label(time)}, treated as categories: {levels}"]
     if manifest["experiment_type"] == "condition_by_time":
         test, reference = contrast["test_level"], contrast["reference_level"]
         lines += [
@@ -254,7 +268,7 @@ def limit_lines(limits, curves):
     return textwrap.wrap(text, width=94, subsequent_indent="  ")
 
 
-def gaussian_process_lines(gp, time_column):
+def gaussian_process_lines(gp, time):
     """The GAUSSIAN PROCESS CURVES section of the README, or nothing when the stage did not run."""
     if not gp:
         return []
@@ -268,7 +282,8 @@ def gaussian_process_lines(gp, time_column):
         "     that sample's errors.",
         "  2. A Gaussian process (RBF kernel plus noise, the model AMiGA uses for growth curves) was",
         "     fitted to those values at the actual times, by maximum likelihood. The curve may not",
-        f"     bend faster than over {format_time(gp['min_lengthscale'])} {time_column} units (half the largest gap between",
+        f"     bend faster than over {format_time(gp['min_lengthscale'])} "
+        f"{time.get('unit') or time.get('column', 'time') + ' units'} (half the largest gap between",
         "     time points), so it does not sag back to zero inside a long gap.",
         *limit_lines(gp.get("lengthscale_at_limits"), gp.get("curves")),
         "  The band is the 95% interval of the cluster's mean curve: narrow where replicates agree,",
@@ -356,7 +371,7 @@ def gp_analysis_lines(manifest):
         collected = "each sample is its own culture, harvested once"
     start = test.get("treatment_start")
     treatment = ("present from the start (the conditions may differ at every time point)" if start is None
-                 else f"added at {time['column']} {format_time(start)} (samples up to then are an untreated baseline)")
+                 else f"added at {time['column']} {with_unit(format_time(start), time)} (samples up to then are an untreated baseline)")
     groups = ", ".join(f"{level}: {count}" for level, count in samples["per_group"].items())
     excluded = samples["in_input"] - samples["in_model"]
     clustered = (manifest.get("clustering") or {}).get("genes_clustered")
@@ -366,7 +381,7 @@ def gp_analysis_lines(manifest):
         f"  Design formula: {manifest['design']}",
         f"  Question: {manifest.get('question', '')}",
         f"  Conditions: {contrast['test_level']} compared with {contrast['reference_level']} (the reference)",
-        f"  Time points ({time['column']}): {', '.join(str(level) for level in time['levels'])}",
+        f"  {time_points_label(time)}: {', '.join(str(level) for level in time['levels'])}",
         f"  Sampling: {collected}",
         f"  Treatment: {treatment}",
         f"  Samples in the model: {samples['in_model']} ({groups})"
@@ -405,7 +420,8 @@ def cluster_test_lines(manifest, directory):
     lines = ["", "CLUSTER TEST (B-GREAT)"]
     if gp.get("status") != "completed" or not test:
         return lines + [f"  Not tested: {gp.get('reason', 'the cluster test did not run')}"]
-    contrast, column = manifest["contrast"], manifest["time"]["column"]
+    contrast, time = manifest["contrast"], manifest["time"]
+    column = time["column"]
     reference, treated = contrast["reference_level"], contrast["test_level"]
     start = test.get("treatment_start")
     used = (f"all {test['relabelings']} possible relabelings" if test["exact"]
@@ -417,7 +433,7 @@ def cluster_test_lines(manifest, directory):
         "       M0, no difference: one curve f(t) for every sample;",
         f"       M1, a difference: {reference} = f(t) and {treated} = f(t) + g(t), where g(t) is the",
         "       treatment effect"
-        + ("." if start is None else f", 0 at the treatment time ({column} {format_time(start)})."),
+        + ("." if start is None else f", 0 at the treatment time ({column} {with_unit(format_time(start), time)})."),
         *(["     Samples up to the treatment time count as untreated in both conditions."] if start is not None else []),
         *(["     Each culture also gets its own offset in both models, since its samples move together."]
           if test.get("sampling_design") == "repeated" else []),
@@ -435,7 +451,7 @@ def cluster_test_lines(manifest, directory):
     if tests_name and (directory / tests_name).is_file():
         for row in read_tsv(directory / tests_name):
             verdict = "differs" if row["significant"].upper() == "TRUE" else "no significant difference"
-            when = (f"; the band first excludes 0 at {column} {format_estimate(row['diverges_at'])}"
+            when = (f"; the band first excludes 0 at {column} {with_unit(format_estimate(row['diverges_at']), time)}"
                     if row.get("diverges_at") not in (None, "", "NA") else "")
             lines.append(f"    Cluster {row['cluster']} ({row['n_genes']} genes): log_bf {float(row['log_bf']):.2f}, "
                          f"p = {float(row['p_value']):.3g}, q = {float(row['q_value']):.3g}, {verdict}{when}")
@@ -505,7 +521,7 @@ def readme(manifest, job_number, files, directory=None):
     ]
     lines += gp_analysis_lines(manifest) if gp_test else deseq2_analysis_lines(manifest)
     lines += clustering_lines(manifest.get("clustering"), manifest.get("gene_selection"))
-    lines += gaussian_process_lines(manifest.get("gaussian_process"), (manifest.get("time") or {}).get("column", "time"))
+    lines += gaussian_process_lines(manifest.get("gaussian_process"), manifest.get("time") or {})
     if gp_test:
         lines += cluster_test_lines(manifest, directory)
     lines += enrichment_lines(manifest.get("enrichment"), directory)
@@ -550,9 +566,12 @@ def readme(manifest, job_number, files, directory=None):
     return "\n".join(lines)
 
 
-def main(results_dir, zip_path, job_number):
+def main(results_dir, zip_path, job_number, time_unit=None):
     directory = Path(results_dir)
     manifest = json.loads((directory / "manifest.json").read_text())
+    if manifest.get("time"):
+        # For the README's wording only; the manifest on disk is not changed.
+        manifest["time"]["unit"] = time_unit
     if manifest.get("status") != "completed":
         raise SystemExit("The differential expression results are incomplete; nothing was packaged.")
 
@@ -578,5 +597,6 @@ if __name__ == "__main__":
     parser.add_argument("results_dir")
     parser.add_argument("zip_path")
     parser.add_argument("--job-number", required=True)
+    parser.add_argument("--time-unit", help="the time column's unit, for the README (for example hours)")
     arguments = parser.parse_args()
-    main(arguments.results_dir, arguments.zip_path, arguments.job_number)
+    main(arguments.results_dir, arguments.zip_path, arguments.job_number, arguments.time_unit)

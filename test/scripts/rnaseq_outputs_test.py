@@ -612,3 +612,72 @@ class DecimalTimePointsTest(unittest.TestCase):
     def test_the_time_course_plots_are_drawn(self):
         for name in ["pca.pdf", "cluster_trajectories.pdf", "cluster_gp_curves.pdf", "cluster_gp_differences.pdf"]:
             self.assertEqual((self.directory / name).read_bytes()[:5], b"%PDF-", name)
+
+    def test_the_time_unit_names_the_axes_and_readme(self):
+        directory = Path(WORK.name) / "decimal-hours"
+        shutil.copytree(self.directory, directory, dirs_exist_ok=True)
+        labels = []
+
+        class Capture:
+            def __init__(self, path):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exception):
+                return False
+
+            def savefig(self, figure, **options):
+                record(figure)
+
+        def record(figure):
+            labels.extend(axes.get_xlabel() for axes in figure.axes if axes.get_xlabel())
+            if figure._supxlabel:
+                labels.append(figure._supxlabel.get_text())
+
+        original_pages, original_save = plots.PdfPages, plots.save
+        plots.PdfPages = Capture
+        plots.save = lambda figure, path: (record(figure), original_save(figure, path))
+        try:
+            plots.main(directory, time_unit="hours")
+            with_unit = sorted(set(label for label in labels if label.startswith("Time")))
+            labels.clear()
+            plots.main(directory)
+            without_unit = sorted(set(label for label in labels if label.startswith("Time")))
+        finally:
+            plots.PdfPages, plots.save = original_pages, original_save
+        self.assertEqual(["Time (hours)", "Time (hours), evenly spaced, not to scale"], with_unit)
+        self.assertEqual(["Time", "Time, evenly spaced, not to scale"], without_unit)
+
+        result = run_script("plot_results.py", directory, "--time-unit", "hours")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = run_script("package_results.py", directory, Path(WORK.name) / "decimal-hours.zip", "--job-number", 5,
+                            "--time-unit", "hours")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        readme = (directory / "README.txt").read_text()
+        self.assertIn("Time points (time, in hours): 0, 0.5, 2, 4", readme)
+        self.assertIn("Treatment: added at time 0 hours", readme)
+        self.assertIn("0 at the treatment time (time 0 hours)", readme)
+        self.assertRegex(readme, r"bend faster than over [\d.]+ hours \(half the largest gap")
+        self.assertNotIn("Time (time)", readme)
+        self.assertEqual(json.loads((self.directory / "manifest.json").read_text()),
+                         json.loads((directory / "manifest.json").read_text()), "the manifest on disk is unchanged")
+
+
+class WrappedTitleTest(unittest.TestCase):
+    """Long figure titles wrap to the figure's width instead of running off both edges."""
+
+    def test_titles_wrap_on_narrow_figures_and_fit_inside_them(self):
+        text = "Gene clusters by pattern over time (number chosen by silhouette score; thin lines: genes, bold: cluster mean)"
+        for width, wrapped in [(16, False), (7, True)]:
+            figure = plots.plt.figure(figsize=(width, 4))
+            plots.wrapped_title(figure, text, 10)
+            title = figure._suptitle
+            self.assertEqual("\n" in title.get_text(), wrapped, width)
+            self.assertEqual(" ".join(title.get_text().split()), text, "no words lost")
+            figure.canvas.draw()
+            box = title.get_window_extent(renderer=figure.canvas.get_renderer())
+            self.assertGreaterEqual(box.x0, 0, width)
+            self.assertLessEqual(box.x1, figure.bbox.width, width)
+            plots.plt.close(figure)

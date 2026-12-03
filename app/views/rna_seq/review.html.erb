@@ -68,12 +68,12 @@
           <p><strong>Condition column:</strong> <%= @settings["condition_column"] %></p>
         <% end %>
         <% if gp %>
-          <p><strong>Time column:</strong> <%= @settings["time_column"] %> (times used as numbers)</p>
+          <p><strong>Time column:</strong> <%= @settings["time_column"] %><%= ", in #{@configuration.time_unit}" if @configuration.time_unit %> (times used as numbers)</p>
           <p><strong>Treatment:</strong> <%= @configuration.treatment_description %></p>
           <p><strong>Sampling:</strong> <%= @configuration.sampling_description %></p>
           <p><strong>Genes clustered:</strong> <%= @configuration.gene_selection_description %></p>
         <% elsif time_course %>
-          <p><strong>Time column:</strong> <%= @settings["time_column"] %> (each time point is treated as a separate group)</p>
+          <p><strong>Time column:</strong> <%= @settings["time_column"] %><%= ", in #{@configuration.time_unit}" if @configuration.time_unit %> (each time point is treated as a separate group)</p>
         <% end %>
         <p><strong>Samples per group:</strong> <%= @groups.map { |group, count| "#{group}: #{count}" }.join("; ") %></p>
         <% if gp %>

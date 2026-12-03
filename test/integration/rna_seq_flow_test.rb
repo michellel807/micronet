@@ -310,6 +310,47 @@ class RnaSeqFlowTest < ActionDispatch::IntegrationTest
     assert_select "input[name=treatment_start][value='6']"
   end
 
+  test "a time course can name its time unit, which is optional, checked and shown again" do
+    start
+    upload_time_course
+    get rnaseq_configure_path
+    assert_select "select#time_unit option[selected]", "Not specified"
+    assert_select "select#time_unit option", %w[Not\ specified minutes hours days Other…].length
+
+    post rnaseq_configure_path, params: GP_FORM.merge(sampling_design: "independent")
+    assert_redirected_to rnaseq_review_path
+    assert_not session[:rnaseq_config].key?("time_unit"), "no unit unless one is chosen"
+
+    post rnaseq_configure_path, params: GP_FORM.merge(sampling_design: "independent", time_unit: "hours",
+                                                      treatment_timing: "added", treatment_start: "6")
+    assert_redirected_to rnaseq_review_path
+    assert_equal "hours", session[:rnaseq_config]["time_unit"]
+    follow_redirect!
+    assert_includes response.body, "time, in hours"
+    assert_includes response.body, "Added at time 6 hours"
+    get rnaseq_configure_path
+    assert_select "select#time_unit option[selected]", "hours"
+
+    post rnaseq_configure_path, params: GP_FORM.merge(sampling_design: "independent", time_unit: "other", time_unit_other: "generations")
+    assert_equal "generations", session[:rnaseq_config]["time_unit"]
+    get rnaseq_configure_path
+    assert_select "select#time_unit option[selected]", "Other…"
+    assert_select "input#time_unit_other[value=generations]"
+
+    post rnaseq_configure_path, params: GP_FORM.merge(sampling_design: "independent", time_unit: "other", time_unit_other: "")
+    assert_response :unprocessable_content
+    assert_includes response.body, "Please type the time unit"
+    post rnaseq_configure_path, params: GP_FORM.merge(sampling_design: "independent", time_unit: "other", time_unit_other: "hrs.")
+    assert_response :unprocessable_content
+    assert_includes response.body, "1 to 20 letters or spaces"
+
+    # A two-condition comparison has no time axis, so a unit sent with it is ignored.
+    post rnaseq_configure_path, params: { experiment_type: "two_condition", condition_column: "condition", reference_level: "control",
+                                          test_level: "treated", time_unit: "hours", **TIME_DEFAULTS }
+    assert_redirected_to rnaseq_review_path
+    assert_not session[:rnaseq_config].key?("time_unit")
+  end
+
   test "the configure page can ask for the automatic gene percent without running a job" do
     start
     upload_time_course

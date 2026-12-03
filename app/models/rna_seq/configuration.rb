@@ -50,6 +50,10 @@ module RnaSeq
     # treatment_start absent: treated from the start. Match gp_condition_test.py
     # and cluster_genes.py.
     GP_TEST_SETTINGS = %w[treatment_start variable_percent permutations].freeze
+    # The units of the time column, for plot labels and the README. Optional;
+    # any other short word is allowed too ("generations").
+    TIME_UNITS = %w[minutes hours days].freeze
+    TIME_UNIT_FORMAT = /\A[\p{L} ]{1,20}\z/
     DEFAULT_PERMUTATIONS = 999
     PERMUTATION_COUNTS = (99..9999).freeze
     AUTOMATIC_GENES = 1000
@@ -65,17 +69,18 @@ module RnaSeq
       (total * share + 0.5).floor.clamp(1, total)
     end
 
-    attr_reader :counts_file, :metadata_file, :annotation_file, :original_filenames, :deseq2, :clustering, :gp_test
+    attr_reader :counts_file, :metadata_file, :annotation_file, :original_filenames, :deseq2, :clustering, :gp_test,
+                :time_unit
 
     def self.from_h(hash)
       hash = hash.to_h.deep_stringify_keys
       new(counts_file: hash["counts_file"], metadata_file: hash["metadata_file"], annotation_file: hash["annotation_file"],
           deseq2: hash["deseq2"], original_filenames: hash["original_filenames"], clustering: hash["clustering"],
-          gp_test: hash["gp_test"])
+          gp_test: hash["gp_test"], time_unit: hash["time_unit"])
     end
 
     def initialize(counts_file:, metadata_file:, deseq2:, original_filenames: nil, clustering: nil, annotation_file: nil,
-                   gp_test: nil)
+                   gp_test: nil, time_unit: nil)
       @counts_file = counts_file.to_s
       @metadata_file = metadata_file.to_s
       @annotation_file = annotation_file.presence&.to_s
@@ -83,6 +88,7 @@ module RnaSeq
       @original_filenames = (original_filenames || {}).to_h.stringify_keys
       @clustering = clustering.to_h.stringify_keys.compact
       @gp_test = gp_test.to_h.stringify_keys.compact
+      @time_unit = time_unit.to_s.squish.presence
       validate!
     end
 
@@ -92,6 +98,7 @@ module RnaSeq
       hash["clustering"] = clustering if clustering.present?
       hash["gp_test"] = gp_test if gp_test.present?
       hash["annotation_file"] = annotation_file if annotation_file
+      hash["time_unit"] = time_unit if time_unit
       hash
     end
 
@@ -165,6 +172,7 @@ module RnaSeq
       {
         "Analysis" => "RNA-seq: #{EXPERIMENT_TYPES.fetch(settings['experiment_type'], settings['experiment_type'])} (DESeq2)",
         "Comparison" => comparison_description(settings),
+        **time_unit_summary,
         "Covariates" => Array(settings["covariates"]).presence&.join(", ") || "None",
         "Significance" => significance,
         **(time_course? ? { "Gene clusters" => cluster_description } : {}),
@@ -176,7 +184,7 @@ module RnaSeq
     def treatment_description
       return "Before the first sample (treated from the start)" if treatment_start.nil?
 
-      "Added at time #{format_number(treatment_start)}; samples up to then are a shared baseline"
+      "Added at time #{[format_number(treatment_start), time_unit].compact.join(' ')}; samples up to then are a shared baseline"
     end
 
     def sampling_description
@@ -210,6 +218,7 @@ module RnaSeq
       {
         "Analysis" => "RNA-seq: #{EXPERIMENT_TYPES[GP_TYPE]} (normalized with DESeq2; B-GREAT-style test of each gene cluster)",
         "Comparison" => comparison_description(settings),
+        **time_unit_summary,
         "Treatment" => treatment_description,
         "Sampling" => sampling_description,
         "Genes clustered" => gene_selection_description,
@@ -219,6 +228,10 @@ module RnaSeq
         "Functional enrichment" => enrichment_description,
         "Uploaded Files" => uploaded_files
       }
+    end
+
+    def time_unit_summary
+      time_unit ? { "Time unit" => time_unit } : {}
     end
 
     def uploaded_files
@@ -265,9 +278,20 @@ module RnaSeq
           raise Invalid, "The RNA-seq #{key.tr('_', ' ')} is required" if deseq2[key].blank?
         end
       end
+      validate_time_unit!
       validate_sampling!
       validate_clustering!
       validate_gp_test!
+    end
+
+    # Shown in plot labels and the README, so only letters and spaces; only time courses have one.
+    def validate_time_unit!
+      return unless time_unit
+
+      raise Invalid, "Only time-course analyses have a time unit" unless time_course?
+      return if time_unit.match?(TIME_UNIT_FORMAT)
+
+      raise Invalid, "The time unit must be 1 to 20 letters or spaces, such as hours or generations"
     end
 
     def validate_sampling!

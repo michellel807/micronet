@@ -49,6 +49,17 @@
           <p class="rnaseq-hint" data-show-for="<%= gp %>" data-time-points></p>
         </div>
 
+        <div class="ds-field" data-show-for="time_course condition_by_time <%= gp %>">
+          <label class="ds-label" for="time_unit">Time unit <span class="rnaseq-optional">(optional)</span></label>
+          <%= select_tag :time_unit, options_for_select([["Not specified", ""], *RnaSeq::Configuration::TIME_UNITS.map { |unit| [unit, unit] }, ["Other…", "other"]],
+                                                         @form["time_unit"]), class: "ds-select" %>
+          <div data-time-unit-other>
+            <label class="visually-hidden" for="time_unit_other">Time unit</label>
+            <%= text_field_tag :time_unit_other, @form["time_unit_other"], class: "ds-input", maxlength: 20, placeholder: "for example generations" %>
+          </div>
+          <p class="rnaseq-hint">Used only to label the plots and results, for example "Time (hours)". It does not change the analysis.</p>
+        </div>
+
         <div class="ds-field">
           <label class="ds-label" for="condition_column">Condition column</label>
           <%= select_tag :condition_column, options_for_select(@inputs.condition_columns, @form["condition_column"]), class: "ds-select" %>
@@ -252,6 +263,8 @@
       var repeated = form.querySelector("input[name=sampling_design][value=repeated]");
       var repeatedSampling = gp && repeated && repeated.checked;
       toggle(form.querySelector("[data-replicate-column]"), repeatedSampling);
+      var unit = document.getElementById("time_unit");
+      toggle(form.querySelector("[data-time-unit-other]"), current !== "two_condition" && unit && unit.value === "other");
       var culture = document.getElementById("replicate_column");
       var timePoints = form.querySelector("[data-time-points]");
       if (timePoints) {

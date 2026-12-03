@@ -193,6 +193,31 @@ class RnaSeqConfigurationTest < ActiveSupport::TestCase
                  configuration(deseq2: GP, gp_test: { variable_percent: 12.5 }).summary["Genes clustered"]
   end
 
+  test "a time course can name its time unit, which is saved, checked and summarized" do
+    gp = { experiment_type: "condition_time_gp", reference_level: "control", test_level: "treated", time_column: "time",
+           sampling_design: "independent" }
+    hours = configuration(deseq2: gp, gp_test: { treatment_start: 6 }, time_unit: "  hours ")
+    assert_equal "hours", hours.time_unit
+    assert_equal "hours", RnaSeq::Configuration.from_h(JSON.parse(hours.to_h.to_json)).time_unit
+    assert_equal "hours", hours.summary["Time unit"]
+    assert_equal "Added at time 6 hours; samples up to then are a shared baseline", hours.treatment_description
+
+    generations = configuration(deseq2: { experiment_type: "time_course", time_column: "time" }, time_unit: "cell generations")
+    assert_equal "cell generations", generations.summary["Time unit"]
+
+    unnamed = configuration(deseq2: gp, time_unit: " ")
+    assert_nil unnamed.time_unit
+    assert_not unnamed.to_h.key?("time_unit")
+    assert_not unnamed.summary.key?("Time unit")
+
+    ["h)", "<b>hours</b>", "hours2", "a" * 21].each do |bad|
+      error = assert_raises(RnaSeq::Configuration::Invalid) { configuration(deseq2: gp, time_unit: bad) }
+      assert_match(/1 to 20 letters or spaces/, error.message, bad)
+    end
+    error = assert_raises(RnaSeq::Configuration::Invalid) { configuration(time_unit: "hours") }
+    assert_match(/Only time-course analyses/, error.message)
+  end
+
   test "an optional annotation table is saved and summarized" do
     without = configuration
     assert_nil without.annotation_file

@@ -150,15 +150,22 @@ module RnaSeq
     end
 
     def plots
-      succeeded = Python.exec(SCRIPTS.join("plot_results.py"), job.rnaseq_results_dir) { |*command| job.run_cancellable_command(*command) }
+      succeeded = Python.exec(SCRIPTS.join("plot_results.py"), job.rnaseq_results_dir, *time_unit_arguments) do |*command|
+        job.run_cancellable_command(*command)
+      end
       raise "The plots could not be drawn. The result tables are complete." unless succeeded
     end
 
     def package
       succeeded = Python.exec(
-        SCRIPTS.join("package_results.py"), job.rnaseq_results_dir, zip_path, "--job-number", job.job_number
+        SCRIPTS.join("package_results.py"), job.rnaseq_results_dir, zip_path, "--job-number", job.job_number, *time_unit_arguments
       ) { |*command| job.run_cancellable_command(*command) }
       raise "The results could not be packaged." unless succeeded && zip_path.file?
+    end
+
+    # The user's time unit, for plot labels and the README.
+    def time_unit_arguments
+      configuration.time_unit ? ["--time-unit", configuration.time_unit] : []
     end
 
     def finish!

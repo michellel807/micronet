@@ -1,7 +1,9 @@
 """Quality-control plots for a completed deseq2_analysis.R run.
 
 Usage:
-    python plot_results.py RESULTS_DIR
+    python plot_results.py RESULTS_DIR [--time-unit UNIT]
+
+UNIT (for example hours) labels the time axes "Time (hours)"; without it they read "Time".
 
 Reads manifest.json, deseq2_results.tsv, size_factors.tsv and vst_all.tsv from
 RESULTS_DIR and writes pca.pdf and pca_coordinates.tsv beside them, plus
@@ -15,9 +17,10 @@ one page per cluster drawn with the growth Gaussian Process Plot's helpers
 (lib/scripts/otherscripts/gpplot.py) so both look the same. When
 enrichment.py has run, also enrichment.pdf (one page per gene set and source).
 """
+import argparse
 import importlib.util
 import json
-import sys
+import textwrap
 from pathlib import Path
 
 import matplotlib
@@ -194,10 +197,10 @@ def plot_clusters(clusters, profiles, means, manifest, directory):
         axes.axis("off")
     if conditions != [""]:
         grid.flat[0].legend(fontsize=7)
-    figure.supxlabel(f"Time ({manifest['time']['column']}), evenly spaced, not to scale", fontsize=9)
+    figure.supxlabel(f"{time_label(manifest)}, evenly spaced, not to scale", fontsize=9)
     figure.supylabel("Expression, z-score within each gene", fontsize=9)
     how = "number set by you" if clustering["chosen_by"] == "user" else "number chosen by silhouette score"
-    figure.suptitle(f"Gene clusters by pattern over time ({how}; thin lines: genes, bold: cluster mean)", fontsize=10)
+    wrapped_title(figure, f"Gene clusters by pattern over time ({how}; thin lines: genes, bold: cluster mean)", 10)
     save(figure, directory / OUTPUTS["cluster_trajectories"])
 
 
@@ -238,10 +241,16 @@ def gp_pages(path, numbers, draw):
             plt.close(figure)
 
 
+def time_label(manifest):
+    """The time axis title: "Time (hours)" with the user's unit, else "Time"."""
+    unit = manifest["time"].get("unit")
+    return f"Time ({unit})" if unit else "Time"
+
+
 def gp_time_axis(axes, manifest):
     """The x label. Time is drawn to scale with matplotlib's regular ticks, as in the growth GP plot;
     the sample dots show where the measurements are."""
-    return f"Time ({manifest['time']['column']})"
+    return time_label(manifest)
 
 
 def plot_gp_curves(curves, points, manifest, directory):
@@ -392,10 +401,10 @@ def plot_trajectories(results, vst, samples, means, manifest, directory):
     if not single:
         handles, names = grid.flat[0].get_legend_handles_labels()
         figure.legend(handles, names, loc="upper right", fontsize=8, frameon=False)
-    figure.supxlabel(f"Time ({time_info['column']}), evenly spaced, not to scale", fontsize=9)
+    figure.supxlabel(f"{time_label(manifest)}, evenly spaced, not to scale", fontsize=9)
     figure.supylabel("Expression (z-score within each gene)", fontsize=9)
     title = "Most significant genes over time" if len(significant) else "No significant genes: lowest p-values shown"
-    figure.suptitle(f"{title} (lines: group means; dots: samples; corner: adjusted p-value)", fontsize=10)
+    wrapped_title(figure, f"{title} (lines: group means; dots: samples; corner: adjusted p-value)", 10)
     figure.subplots_adjust(left=0.06, right=0.98, bottom=0.08, top=0.92, wspace=0.06, hspace=0.08)
     figure.savefig(directory / OUTPUTS["trajectories"])
     plt.close(figure)
@@ -442,15 +451,26 @@ def plot_volcano(results, contrast, test_level, directory):
     save(figure, directory / OUTPUTS["volcano"])
 
 
+def wrapped_title(figure, text, fontsize):
+    """Set a figure title wrapped to the figure's width, so a narrow figure (few panels)
+    does not cut it off at both edges."""
+    # Average character width is about 0.55 of the font size; 0.9 leaves a margin.
+    characters = max(20, int(figure.get_figwidth() * 72 * 0.9 / (fontsize * 0.55)))
+    figure.suptitle("\n".join(textwrap.wrap(text, characters)), fontsize=fontsize)
+
+
 def save(figure, path):
     figure.tight_layout()
     figure.savefig(path)
     plt.close(figure)
 
 
-def main(results_dir):
+def main(results_dir, time_unit=None):
     directory = Path(results_dir)
     manifest = json.loads((directory / "manifest.json").read_text())
+    if manifest.get("time"):
+        # For labels only; the manifest on disk is not changed.
+        manifest["time"]["unit"] = time_unit
     if manifest.get("status") != "completed":
         raise SystemExit("The differential expression results are incomplete; no plots were drawn.")
     results = read_table(directory / manifest["outputs"]["results"])
@@ -505,6 +525,8 @@ def main(results_dir):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit(__doc__)
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("results_dir")
+    parser.add_argument("--time-unit", help="the time column's unit, for axis labels (for example hours)")
+    arguments = parser.parse_args()
+    main(arguments.results_dir, arguments.time_unit)

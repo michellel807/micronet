@@ -157,6 +157,29 @@ class RnaSeqPipelineTest < ActiveSupport::TestCase
     assert_equal "999", commands.sole[commands.sole.index("--permutations") + 1]
   end
 
+  test "the time unit reaches the plot and packaging scripts only when given" do
+    commands = []
+    record = ->(*command) { commands << command.map(&:to_s); true }
+    [["hours", %w[--time-unit hours]], [nil, []]].each do |unit, expected|
+      use_gp(time_unit: unit)
+      pipeline = RnaSeq::Pipeline.new(@job.reload)
+      FileUtils.mkdir_p(pipeline.zip_path.dirname)
+      FileUtils.touch(pipeline.zip_path)
+      commands.clear
+      @job.stub(:run_cancellable_command, record) do
+        pipeline.send(:plots)
+        pipeline.send(:package)
+      end
+      plots, package = commands
+      assert plots.any? { |part| part.end_with?("plot_results.py") }
+      assert package.any? { |part| part.end_with?("package_results.py") }
+      [plots, package].each do |command|
+        index = command.index("--time-unit")
+        assert_equal expected, index ? command[index, 2] : []
+      end
+    end
+  end
+
   test "a failed cluster test fails a Gaussian process comparison" do
     use_gp
     failing = ->(*_command) { false }
@@ -291,12 +314,12 @@ class RnaSeqPipelineTest < ActiveSupport::TestCase
   end
 
   # The example time course, whose samples were simulated independently (see rnaseq_simulation.py).
-  def use_gp(gp_test: nil)
+  def use_gp(gp_test: nil, time_unit: nil)
     configuration = RnaSeq::Configuration.new(
       counts_file: "counts.tsv", metadata_file: "sample_metadata.tsv",
       deseq2: { experiment_type: "condition_time_gp", reference_level: "control", test_level: "treated",
                 time_column: "time", sampling_design: "independent" },
-      gp_test: gp_test
+      gp_test: gp_test, time_unit: time_unit
     )
     @job.update!(analysis_config: configuration.to_h, submission_options: configuration.summary)
     FileUtils.cp(EXAMPLES.join("timecourse_counts.tsv"), @job.rnaseq_input_dir.join("counts.tsv"))
