@@ -59,8 +59,13 @@ OUTPUTS = {"pca": "pca.pdf", "pca_coordinates": "pca_coordinates.tsv",
 ENRICHMENT_TERMS = 15
 
 
-def read_table(path):
-    frame = pd.read_csv(path, sep="\t", keep_default_na=False, na_values=["NA"])
+# Time points and conditions are labels: read as written, so "0" stays "0"
+# even when another time point is 0.5 (pandas would read the column as 0.0).
+LABELS = {"time": str, "condition": str}
+
+
+def read_table(path, dtype=None):
+    frame = pd.read_csv(path, sep="\t", keep_default_na=False, na_values=["NA"], dtype=dtype)
     return frame.set_index(frame.columns[0])
 
 
@@ -454,7 +459,7 @@ def main(results_dir):
     if gene_test:
         results["significant"] = results["significant"].astype(str).str.upper().eq("TRUE")
     vst = read_table(directory / manifest["outputs"]["vst_all"])
-    samples = read_table(directory / manifest["outputs"]["size_factors"])
+    samples = read_table(directory / manifest["outputs"]["size_factors"], dtype=LABELS)
 
     (directory / OUTPUTS["enrichment"]).unlink(missing_ok=True)
     if (manifest.get("enrichment") or {}).get("status") == "completed":
@@ -467,7 +472,8 @@ def main(results_dir):
         samples["time"] = samples["time"].astype(str)
         condition_name = (manifest.get("contrast") or {}).get("variable", "condition")
         plot_time_pca(vst, samples, levels, condition_name, directory)
-        means = pd.read_csv(directory / manifest["outputs"]["group_means"], sep="\t", keep_default_na=False, na_values=["NA"])
+        means = pd.read_csv(directory / manifest["outputs"]["group_means"], sep="\t", keep_default_na=False, na_values=["NA"],
+                            dtype=LABELS)
         means["gene_id"] = means["gene_id"].astype(str)
         if gene_test:
             plot_trajectories(results, vst, samples, means, manifest, directory)
@@ -479,7 +485,7 @@ def main(results_dir):
         if (manifest.get("clustering") or {}).get("status") == "completed":
             clusters = pd.read_csv(directory / manifest["outputs"]["gene_clusters"], sep="\t", dtype={"gene_id": str})
             profiles = pd.read_csv(directory / manifest["outputs"]["cluster_profiles"], sep="\t",
-                                   keep_default_na=False, na_values=["NA"])
+                                   keep_default_na=False, na_values=["NA"], dtype=LABELS)
             selection = pd.read_csv(directory / manifest["outputs"]["cluster_selection"], sep="\t")
             plot_clusters(clusters, profiles, means, manifest, directory)
             plot_cluster_selection(selection, manifest, directory)

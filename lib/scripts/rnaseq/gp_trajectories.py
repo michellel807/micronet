@@ -277,7 +277,7 @@ def main(results_dir):
         vst = read("vst_all", index_col=0)
         vst.index = vst.index.astype(str)
         samples = read("size_factors", index_col=0, dtype={"time": str, "condition": str})
-        means = read("group_means", keep_default_na=False, na_values=["NA"])
+        means = read("group_means", keep_default_na=False, na_values=["NA"], dtype={"time": str, "condition": str})
         try:
             points, curves, fits, differences, summary = fit_all(manifest, clusters, vst, samples, means)
         except ValueError as error:

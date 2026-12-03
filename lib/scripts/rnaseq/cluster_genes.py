@@ -380,7 +380,9 @@ def main(results_dir, requested=None, baseline=False, percent=None):
 
     results = pd.read_csv(directory / manifest["outputs"]["results"], sep="\t", index_col="gene_id")
     results.index = results.index.astype(str)
-    means = pd.read_csv(directory / manifest["outputs"]["group_means"], sep="\t", keep_default_na=False, na_values=["NA"])
+    # Time labels as written: "0" stays "0" when another time point is 0.5.
+    means = pd.read_csv(directory / manifest["outputs"]["group_means"], sep="\t", keep_default_na=False, na_values=["NA"],
+                        dtype={"time": str, "condition": str})
     levels = [str(level) for level in manifest["time"]["levels"]]
     if gp_type:
         vst = pd.read_csv(directory / manifest["outputs"]["vst_all"], sep="\t", index_col=0)

@@ -568,3 +568,47 @@ class GaussianProcessComparisonOutputsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(RSCRIPT, "Rscript is not installed; run these tests inside the MicroNet Docker image.")
+class DecimalTimePointsTest(unittest.TestCase):
+    """Time points such as 0.5 h make pandas read a whole time column as decimals
+    ("0" becomes "0.0") unless it is read as text; every stage must keep the labels."""
+
+    TIMES = (0, 0.5, 2, 4)
+
+    @classmethod
+    def setUpClass(cls):
+        inputs = Path(WORK.name) / "decimal-inputs"
+        experiment = simulation.simulate_time_course(seed=17, n_genes=400, times=cls.TIMES)
+        counts, metadata = simulation.write_inputs(experiment, inputs)
+        # As a person writes them: 0, 0.5, 2, 4 (the simulation writes 0.0 and 2.0).
+        sheet = pd.read_csv(metadata, sep="\t", dtype=str)
+        sheet["time"] = [f"{float(time):g}" for time in sheet["time"]]
+        sheet.to_csv(metadata, sep="\t", index=False)
+        config = inputs / "config.json"
+        config.write_text(json.dumps({"schema_version": 1, "experiment_type": "condition_time_gp", "reference_level": "control",
+                                      "test_level": "treated", "sampling_design": "independent"}))
+        cls.directory = Path(WORK.name) / "decimal-analysis"
+        subprocess.run([RSCRIPT, str(SCRIPTS / "deseq2_analysis.R"), "--counts", str(counts), "--metadata", str(metadata),
+                        "--config", str(config), "--out", str(cls.directory)], check=True, capture_output=True)
+        for script, *arguments in [("cluster_genes.py", "--clusters", 2),
+                                   ("gp_condition_test.py", "--permutations", 99, "--treatment-start", 0),
+                                   ("plot_results.py",)]:
+            result = run_script(script, cls.directory, *arguments)
+            assert result.returncode == 0, f"{script}: {result.stderr}"
+        cls.manifest = json.loads((cls.directory / "manifest.json").read_text())
+
+    def test_the_time_labels_stay_as_written(self):
+        levels = ["0", "0.5", "2", "4"]
+        self.assertEqual(levels, [str(level) for level in self.manifest["time"]["levels"]])
+        groups = self.manifest["clustering"]["groups"]
+        self.assertEqual(levels * 2, [group["time"] for group in groups], "groups follow the time order")
+        profiles = pd.read_csv(self.directory / "cluster_profiles.tsv", sep="\t", dtype={"time": str})
+        self.assertEqual(set(levels), set(profiles["time"]))
+        coordinates = pd.read_csv(self.directory / "pca_coordinates.tsv", sep="\t", dtype={"time": str})
+        self.assertEqual(set(levels), set(coordinates["time"]))
+
+    def test_the_time_course_plots_are_drawn(self):
+        for name in ["pca.pdf", "cluster_trajectories.pdf", "cluster_gp_curves.pdf", "cluster_gp_differences.pdf"]:
+            self.assertEqual((self.directory / name).read_bytes()[:5], b"%PDF-", name)
