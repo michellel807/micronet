@@ -128,6 +128,81 @@ The `delayed_job` worker processes jobs and the emails appear at
 http://localhost:9000. `RNASEQ_ATTACHMENT_LIMIT_MB` (default 20) sets the
 largest zip that is emailed; larger results send only the summary files.
 
+#### Comparing conditions over time (B-GREAT)
+
+A fourth experiment type, `condition_time_gp` ("Compare conditions over time
+(Gaussian process test)" on the website), asks which groups of genes follow a
+different course over time in a test condition than in a reference, following
+B-GREAT (Tonner et al., Genome Research 2017). There is no gene-by-gene test;
+the stages are (`RnaSeq::Pipeline#gp_stages`):
+
+1. **Normalization** (`deseq2_analysis.R`): DESeq2 size factors and VST only.
+2. **Gene clustering** (`cluster_genes.py`): the most variable genes (1000, or
+   half of the genes if fewer; or a percent under Advanced settings), chosen
+   without the condition labels, are z-scored across all samples and grouped
+   with k-means.
+3. **Cluster difference test** (`gp_condition_test.py`): each sample's value is
+   the mean z-score of the cluster's genes. M0 fits one Gaussian process curve
+   to every sample; M1 fits reference = f(t) and test = f(t) + g(t). The score
+   is log_bf = log L(M1) - log L(M0), and its p-value comes from relabeling the
+   samples (all relabelings when there are at most `--permutations`, default
+   999, otherwise that many random ones), then Benjamini-Hochberg across
+   clusters. `diverges_at` is the first time the difference band excludes 0.
+4. Optional enrichment of each cluster, plots, and packaging as above.
+
+All three settings below are the user's answers and are never guessed:
+
+- **Treatment timing.** "From the start" lets the conditions differ at every
+  time point. "Added at time T" (`--treatment-start T`, one time for all
+  samples) counts test samples at or before T as untreated, pins the difference
+  to 0 at T, and shuffles only samples after T. For a treatment that started at
+  different times per culture, express time as time since treatment in the
+  sample sheet.
+- **Sampling design.** "Independent" (each sample its own culture) shuffles
+  single samples within each time point. "Repeated" (each culture sampled at
+  several times; needs a culture column) shuffles whole cultures and adds a
+  per-culture offset to both models.
+- **Permutations.** With few replicates there are few distinct relabelings, so
+  the smallest possible p-value is limited (with repeated sampling, 2 cultures
+  per condition: 1/6; 3: 1/20). When it cannot fall below alpha, the results and README say so.
+
+Known limitation: M1 is not symmetric in the two conditions, so swapping which
+condition is the reference changes log_bf (on the test datasets by up to about
+2), and in small exact designs can change the p-value. The permutation p-value
+is still valid for the chosen direction. A direction-free score (for example the
+larger of both directions) is a possible future change.
+
+#### Upload formats and labels
+
+- **Count matrix columns.** The sample sheet decides which count columns are
+  samples; every other column (chromosome, start, symbol, unused samples, ...)
+  is gene information. With one such column it holds the gene IDs, as before.
+  With several, the upload is kept as `counts_source.*` and a "Gene IDs" step
+  (`RnaSeqController#gene_column`) lists each column with example values; only
+  columns with a different value for every gene can be chosen, and nothing is
+  preselected. The chosen column and the samples are then rewritten as
+  `counts.tsv` (`gene_id` + samples), the only shape the analysis scripts read
+  (`RnaSeq::Inputs#write_canonical_counts`). Samples can be left out of an
+  analysis by leaving them out of the sample sheet.
+- **Time unit.** Time-course analyses have an optional time unit (minutes,
+  hours, days, or up to 20 letters of the user's own). It only labels output:
+  the pipeline passes `--time-unit` to `plot_results.py` and
+  `package_results.py`, so axes read "Time (hours)" (or "Time" without a unit)
+  and the README says, for example, "added at time 6 hours".
+- **Time labels are text.** Every script reads the `time` and `condition`
+  columns of `size_factors.tsv`, `group_means_vst.tsv` and
+  `cluster_profiles.tsv` as strings, so a time of `0` stays `"0"` when another
+  time point is `0.5` (`DecimalTimePointsTest`).
+
+To run the stages by hand on a results folder inside the container, in order:
+`Rscript lib/scripts/rnaseq/deseq2_analysis.R --counts C --metadata M --config J --out DIR`,
+then `cluster_genes.py DIR`, `gp_condition_test.py DIR [--treatment-start T] [--permutations N]`,
+`enrichment.py DIR --annotations A` (optional), `plot_results.py DIR [--time-unit U]`
+and `package_results.py DIR ZIP --job-number N [--time-unit U]`, each run with
+`/opt/uvenv/bin/python` from `lib/scripts/rnaseq/`. The config is the DESeq2
+part of the job's settings, for example
+`{"schema_version":1,"experiment_type":"condition_time_gp","reference_level":"control","test_level":"treated","sampling_design":"independent"}`.
+
 To create the first administrator, set `ADMIN_INITIAL_PASSWORD` to a unique
 password of at least 12 characters before running `rails db:seed`.
 `ADMIN_INITIAL_USERNAME` defaults to `admin`. Seeding preserves an existing
