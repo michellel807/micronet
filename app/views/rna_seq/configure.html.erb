@@ -6,10 +6,10 @@
 <% level_options = ->(column) { levels_by_column.fetch(column, {}).map { |level, count| ["#{level} (#{count} samples)", level] } } %>
 <% defaults = RnaSeq::Configuration::ADVANCED_DEFAULTS %>
 <% types = {
-     "two_condition" => ["Compare two conditions", "Which genes differ between a test condition and a reference? For example, treated vs control."],
-     "time_course" => ["Change over time", "Which genes change at any time point? Uses one condition, or all samples."],
-     "condition_by_time" => ["Compare conditions over time", "Which genes change differently over time in a test condition than in a reference?"],
-     "condition_time_gp" => ["Compare conditions over time (Gaussian process test)", "Which groups of genes follow a different course over time in a test condition than in a reference? Tests each gene cluster's curves, without a gene-by-gene DESeq2 test."]
+     "two_condition" => ["Compare two conditions", "Genes that differ between a test condition and a reference."],
+     "time_course" => ["Change over time", "Genes that change across time points."],
+     "condition_by_time" => ["Compare conditions over time", "Genes whose change over time differs between two conditions."],
+     "condition_time_gp" => ["Compare conditions over time (Gaussian process)", "Gene clusters whose curves over time differ between two conditions."]
    } %>
 <% gp = "condition_time_gp" %>
 
@@ -45,7 +45,7 @@
         <div class="ds-field" data-show-for="time_course condition_by_time <%= gp %>">
           <label class="ds-label" for="time_column">Time column</label>
           <%= select_tag :time_column, options_for_select(@inputs.condition_columns, @form["time_column"]), class: "ds-select" %>
-          <p class="rnaseq-hint">The sample sheet column with each sample's time point, such as 0, 6 and 24. Each time point is treated as its own group, so every time point needs at least <%= RnaSeq::Inputs::MIN_REPLICATES %> replicates<span data-show-for="condition_by_time"> in each condition</span>.<span data-show-for="<%= gp %>"> The times must be numbers, and at least 3 are needed.</span></p>
+          <p class="rnaseq-hint">Each time point needs at least <%= RnaSeq::Inputs::MIN_REPLICATES %> replicates<span data-show-for="condition_by_time"> in each condition</span>.<span data-show-for="<%= gp %>"> Times must be numbers; at least 3.</span></p>
           <p class="rnaseq-hint" data-show-for="<%= gp %>" data-time-points></p>
         </div>
 
@@ -57,21 +57,20 @@
             <label class="visually-hidden" for="time_unit_other">Time unit</label>
             <%= text_field_tag :time_unit_other, @form["time_unit_other"], class: "ds-input", maxlength: 20, placeholder: "for example generations" %>
           </div>
-          <p class="rnaseq-hint">Used only to label the plots and results, for example "Time (hours)". It does not change the analysis.</p>
+          <p class="rnaseq-hint">Only labels the plots and results.</p>
         </div>
 
         <div class="ds-field">
           <label class="ds-label" for="condition_column">Condition column</label>
           <%= select_tag :condition_column, options_for_select(@inputs.condition_columns, @form["condition_column"]), class: "ds-select" %>
-          <p class="rnaseq-hint" data-show-for="two_condition condition_by_time <%= gp %>">The sample sheet column that says which condition each sample belongs to.</p>
-          <p class="rnaseq-hint" data-show-for="time_course">Used only if you choose to analyze one condition below.</p>
+          <p class="rnaseq-hint" data-show-for="time_course">Only used if you analyze one condition.</p>
         </div>
 
         <div class="ds-field" data-show-for="time_course">
           <label class="ds-label" for="subset_level">Samples to analyze</label>
           <%= select_tag :subset_level, options_for_select(level_options.call(@form["condition_column"]), @form["subset_level"]),
                 include_blank: "All samples", class: "ds-select", data: { level_select: true } %>
-          <p class="rnaseq-hint">Analyze one condition's samples, or all samples together. With all samples, samples from different conditions count as replicates of each other unless the condition is added as a covariate.</p>
+          <p class="rnaseq-hint">With all samples, other conditions count as replicates unless added as a covariate.</p>
           <p class="ds-alert ds-alert--info" role="status" data-pooling-note hidden></p>
         </div>
 
@@ -80,17 +79,16 @@
             <label class="ds-label" for="reference_level">Reference condition</label>
             <%= select_tag :reference_level, options_for_select(level_options.call(@form["condition_column"]), @form["reference_level"]),
                   include_blank: "Choose…", class: "ds-select", data: { level_select: true } %>
-            <p class="rnaseq-hint">The baseline, such as control or wild type.</p>
+            <p class="rnaseq-hint">For example control or wild type.</p>
           </div>
           <div class="ds-field">
             <label class="ds-label" for="test_level">Test condition</label>
             <%= select_tag :test_level, options_for_select(level_options.call(@form["condition_column"]), @form["test_level"]),
                   include_blank: "Choose…", class: "ds-select", data: { level_select: true } %>
-            <p class="rnaseq-hint">The condition compared against the reference.</p>
           </div>
         </div>
-        <p class="rnaseq-hint" data-show-for="two_condition">Each condition needs at least <%= RnaSeq::Inputs::MIN_REPLICATES %> replicate samples; 3 or more are recommended.</p>
-        <p class="rnaseq-hint" data-show-for="condition_by_time">Only the two chosen conditions are analyzed, and both need samples at every time point.</p>
+        <p class="rnaseq-hint" data-show-for="two_condition">At least <%= RnaSeq::Inputs::MIN_REPLICATES %> replicates per condition; 3 or more recommended.</p>
+        <p class="rnaseq-hint" data-show-for="condition_by_time">Both conditions need samples at every time point.</p>
 
         <fieldset class="ds-field rnaseq-radios" data-show-for="<%= gp %>">
           <legend class="ds-label">When was the treatment given?</legend>
@@ -100,7 +98,7 @@
             <label class="visually-hidden" for="treatment_start">Time the treatment was added</label>
             <%= text_field_tag :treatment_start, @form["treatment_start"], class: "ds-input", inputmode: "decimal", placeholder: "for example 6" %>
           </div>
-          <p class="rnaseq-hint">From the start, the conditions may differ at every time point. Partway through, samples taken up to that time count as one shared group, the difference starts at zero there, and only later samples are compared. A sample taken exactly at that time counts as before the treatment.</p>
+          <p class="rnaseq-hint">If partway through, samples up to and including that time form one shared group and only later samples are compared.</p>
         </fieldset>
 
         <fieldset class="ds-field rnaseq-radios" data-show-for="<%= gp %>">
@@ -113,7 +111,7 @@
             <%= select_tag :replicate_column, options_for_select(@inputs.condition_columns, @form["replicate_column"]),
                   include_blank: "Choose…", class: "ds-select" %>
           </div>
-          <p class="rnaseq-hint">This decides how significance is tested, and it cannot be told from the data, so please choose. If each culture was sampled at several time points, its samples are related: the test then moves whole cultures between the conditions when it shuffles labels. With few cultures this limits how small a p-value can be (with 3 per condition, never below 0.05).</p>
+          <p class="rnaseq-hint">This sets how labels are shuffled for p-values. With repeated sampling whole cultures are shuffled, so few cultures limit how small p can be.</p>
         </fieldset>
 
         <fieldset class="ds-field rnaseq-radios" data-show-for="time_course condition_by_time <%= gp %>">
@@ -121,20 +119,20 @@
           <div data-show-for="time_course condition_by_time">
             <%= hidden_field_tag :cluster_genes, "0", id: nil %>
             <label class="rnaseq-checkbox" for="cluster_genes"><%= check_box_tag :cluster_genes, "1", @form["cluster_genes"] == "1" %> Group the significant genes into clusters by their pattern over time</label>
-            <p class="rnaseq-hint">Clustering also draws a Gaussian process curve for each cluster. Turn it off to get only the differential expression results and plots.</p>
+            <p class="rnaseq-hint">Also draws a Gaussian process curve for each cluster.</p>
           </div>
           <div class="ds-field" data-show-for="<%= gp %>">
             <label class="ds-label" for="variable_percent">Keep the top __% most variable genes</label>
             <%= text_field_tag :variable_percent, @form["variable_percent"], class: "ds-input", inputmode: "decimal",
                   data: { gene_count_url: rnaseq_gp_gene_count_path } %>
-            <p class="rnaseq-hint">Genes are chosen by how much they vary across all samples, without looking at the conditions, and then clustered by their values in every sample. Leave blank to keep the <%= RnaSeq::Configuration::AUTOMATIC_GENES %> most variable genes, or half of the genes if that is fewer.<span data-variable-default></span></p>
+            <p class="rnaseq-hint">Chosen without looking at the conditions. Leave blank for the <%= number_with_delimiter(RnaSeq::Configuration::AUTOMATIC_GENES) %> most variable genes (or half, if fewer).<span data-variable-default></span></p>
           </div>
           <div data-cluster-options>
             <label class="ds-label" for="clusters">Number of gene clusters</label>
             <%= select_tag :clusters, options_for_select([["Automatic (recommended)", ""]] + RnaSeq::Configuration::CLUSTER_COUNTS.map { |count| [count, count.to_s] }, @form["clusters"]), class: "ds-select" %>
-            <p class="rnaseq-hint">Automatic tries 2 to 10 groups and keeps the number that separates the patterns best (highest silhouette score).</p>
+            <p class="rnaseq-hint">Automatic picks <%= RnaSeq::Configuration::CLUSTER_COUNTS.min %>–<%= RnaSeq::Configuration::CLUSTER_COUNTS.max %> by silhouette score.</p>
             <label class="rnaseq-checkbox" for="silhouette_baseline"><%= check_box_tag :silhouette_baseline, "1", @form["silhouette_baseline"] == "1" %> Check silhouette reliability against a random baseline</label>
-            <p class="rnaseq-hint">Also clusters 5 shuffled copies of your data, which keep each gene's shape but scramble its timing, and reports their average silhouette, your actual silhouette, and the difference. A difference near 0 means the clusters are no better separated than random patterns. Adds a little run time.</p>
+            <p class="rnaseq-hint">Compares against 5 shuffled copies of your data. A difference near 0 means the clusters are no better than random.</p>
           </div>
         </fieldset>
 
@@ -146,7 +144,7 @@
             <div class="ds-field">
               <label class="ds-label" for="alpha">Significance level (adjusted p-value)</label>
               <%= text_field_tag :alpha, @form["alpha"], class: "ds-input", inputmode: "decimal" %>
-              <p class="rnaseq-hint"><span data-show-for="two_condition time_course condition_by_time">Genes</span><span data-show-for="<%= gp %>">Gene clusters</span> with an adjusted p-value below this are called significant. Default <%= defaults["alpha"] %>.</p>
+              <p class="rnaseq-hint"><span data-show-for="two_condition time_course condition_by_time">Genes</span><span data-show-for="<%= gp %>">Gene clusters</span> below this adjusted p-value are significant. Default <%= defaults["alpha"] %>.</p>
             </div>
             <div class="ds-field" data-show-for="two_condition time_course condition_by_time">
               <label class="ds-label" for="lfc_threshold">Log2 fold-change cutoff</label>
@@ -160,7 +158,7 @@
             <% RnaSeq::Configuration::LFC_TESTS.each do |value, label| %>
               <label><%= radio_button_tag :lfc_test, value, @form["lfc_test"] == value %> <%= label %></label>
             <% end %>
-            <p class="rnaseq-hint">Filtering after testing keeps genes whose estimated change passes the cutoff. Testing against the cutoff is stricter: it asks whether the true change is larger than the cutoff. Has no effect when the cutoff is 0.</p>
+            <p class="rnaseq-hint">Testing against the cutoff is stricter. No effect when the cutoff is 0.</p>
           </fieldset>
 
           <fieldset class="ds-field rnaseq-radios" data-show-for="two_condition">
@@ -168,14 +166,14 @@
             <% RnaSeq::Configuration::SAMPLES_IN_MODEL.each do |value, label| %>
               <label><%= radio_button_tag :samples_in_model, value, @form["samples_in_model"] == value %> <%= label %></label>
             <% end %>
-            <p class="rnaseq-hint">If the sample sheet has more than two conditions, keeping all samples gives DESeq2 more data to estimate variability.</p>
+            <p class="rnaseq-hint">With more than two conditions, all samples give DESeq2 more data to estimate variability.</p>
           </fieldset>
 
           <div class="ds-field" data-show-for="<%= gp %>">
             <label class="ds-label" for="permutations">Permutations</label>
             <%= text_field_tag :permutations, @form["permutations"], class: "ds-input", inputmode: "numeric",
                   placeholder: RnaSeq::Configuration::DEFAULT_PERMUTATIONS.to_s %>
-            <p class="rnaseq-hint">How many label shuffles to compare each cluster against (<%= RnaSeq::Configuration::PERMUTATION_COUNTS.min %> to <%= RnaSeq::Configuration::PERMUTATION_COUNTS.max %>; default <%= RnaSeq::Configuration::DEFAULT_PERMUTATIONS %>). When there are fewer possible shuffles, all of them are used. More takes longer.</p>
+            <p class="rnaseq-hint"><%= RnaSeq::Configuration::PERMUTATION_COUNTS.min %>–<%= number_with_delimiter(RnaSeq::Configuration::PERMUTATION_COUNTS.max) %> (default <%= RnaSeq::Configuration::DEFAULT_PERMUTATIONS %>). If fewer shuffles are possible, all are used.</p>
           </div>
 
           <fieldset class="ds-field rnaseq-radios">
@@ -187,7 +185,7 @@
               <% covariate_options.each do |column| %>
                 <label data-covariate="<%= column %>"><%= check_box_tag "covariates[]", column, @form["covariates"].include?(column), id: "covariate_#{column.parameterize(separator: '_')}" %> <%= column %></label>
               <% end %>
-              <p class="rnaseq-hint">Other sample sheet columns, such as batch, to adjust for. The condition and time columns cannot also be covariates.</p>
+              <p class="rnaseq-hint">Sample sheet columns to adjust for, such as batch.</p>
             <% end %>
           </fieldset>
 

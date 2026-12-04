@@ -139,7 +139,7 @@ def check_timing(times, is_test, treatment_start):
         raise ValueError(f"The samples cover {len(unique)} time points; the test needs at least {gp_trajectories.MIN_TIMES}.")
 
 
-# ---- Model M1: shared curve plus a treatment effect --------------------------
+# ---- Model M1: average curve plus or minus half the difference --------------
 
 def effect_kernel(a, b, lengthscale, variance, treatment_start):
     """Covariance of the difference g. Pinned to 0 at treatment_start (and before it) when given:
