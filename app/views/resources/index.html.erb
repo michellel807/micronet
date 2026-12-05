@@ -1,4 +1,4 @@
-<% content_for :title, "Resources" %>
+<% content_for :title, "Guide" %>
 <% content_for :head do %>
   <%= stylesheet_link_tag "analysis-icons", "resources", "data-turbo-track": "reload" %>
 <% end %>
@@ -31,7 +31,7 @@
     </section>
 
     <section class="resources-analyses" aria-labelledby="analyses-heading">
-      <h2 id="analyses-heading" class="section-heading">Specific Analyses</h2>
+      <h2 id="analyses-heading" class="section-heading">Microbial Growth Analyses</h2>
       <div class="resources-analysis-grid">
         <article id="raw-data" class="resource-analysis" aria-labelledby="raw-data-heading">
           <div class="resource-analysis-heading">
@@ -126,11 +126,6 @@
             discovery rate (FDR) of 10%.
           </p>
           <p>
-            The time step size affects this analysis’s memory use and temporal resolution. See
-            <a href="#time-step-size">Time Step Size and Memory</a> for the available settings, minimum
-            number of time points, and automatic retry behavior.
-          </p>
-          <p>
             For help interpreting the output, <a href="/contact">contact us</a> and someone on our team
             can assist you by email.
           </p>
@@ -153,30 +148,6 @@
           </p>
         </article>
       </div>
-    </section>
-
-    <section id="time-step-size" class="resources-method-note" aria-labelledby="time-step-heading">
-      <h2 id="time-step-heading">Time Step Size and Memory</h2>
-      <p>
-        Analyses that fit Gaussian Process models—the Gaussian Process Plot, Fit Statistics,
-        Heatmap, Compare Parameters, and Test Hypothesis—use a <em>time step size</em> that you
-        choose during upload. The default is <%= Job::DEFAULT_TSS %>; you can choose values
-        from <%= Job::DEFAULT_TSS %> to <%= Job::USER_SELECTABLE_TSS_MAX %>.
-      </p>
-      <p>
-        A time step size of 1 keeps every measurement. Larger values fit the model on fewer
-        time points, reducing memory use at the cost of temporal resolution. This can help with
-        large datasets, but may miss rapid changes in growth. MicroNet checks your choice against
-        the uploaded data so at least <%= Job::MIN_GP_TIME_POINTS %> time points remain for fitting;
-        if too few would remain, you must choose a smaller value.
-      </p>
-      <p>
-        If fitting runs out of memory, MicroNet automatically retries with progressively larger
-        time step sizes. It makes up to <%= Job::MAX_TSS_ATTEMPTS - 1 %> additional attempts,
-        increasing the step size by <%= Job::TSS_RETRY_INCREMENT %> each time, provided at least
-        <%= Job::MIN_GP_TIME_POINTS %> time points remain. If all permitted attempts fail, the
-        analysis is reported as failed.
-      </p>
     </section>
 
     <section id="rnaseq" class="resources-analyses resources-rnaseq" aria-labelledby="rnaseq-heading">
