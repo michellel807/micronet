@@ -21,7 +21,7 @@
     </section>
 
     <section class="resources-demo" aria-labelledby="demo-heading">
-      <h2 id="demo-heading">Demo Video</h2>
+      <h2 id="demo-heading" class="section-heading">Demo Video</h2>
       <div class="resources-video-container">
         <video controls preload="metadata" aria-label="MicroNet demonstration">
           <source src="/docs/MicroNet Demo.mp4" type="video/mp4">
@@ -35,7 +35,7 @@
       <div class="resources-analysis-grid">
         <article id="raw-data" class="resource-analysis" aria-labelledby="raw-data-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-bars" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :raw_data %>
             <h3 id="raw-data-heading">Raw Data Plot</h3>
           </div>
           <p>
@@ -57,7 +57,7 @@
 
         <article id="gaussian-process-plot" class="resource-analysis" aria-labelledby="gp-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-curve" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :gp_plot %>
             <h3 id="gp-heading">Gaussian Process Plot</h3>
           </div>
           <p>
@@ -78,7 +78,7 @@
 
         <article id="fit-statistics" class="resource-analysis" aria-labelledby="fit-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-stats" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :fit_stats %>
             <h3 id="fit-heading">Fit Statistics</h3>
           </div>
           <p>
@@ -94,7 +94,7 @@
 
         <article id="heatmap" class="resource-analysis" aria-labelledby="heatmap-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-grid" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :heatmap %>
             <h3 id="heatmap-heading">Heatmap Plot</h3>
           </div>
           <p>
@@ -110,7 +110,7 @@
 
         <article id="test-differential-growth" class="resource-analysis" aria-labelledby="test-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-hypothesis" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :test_hypothesis %>
             <h3 id="test-heading">Test Hypothesis</h3>
           </div>
           <p>
@@ -133,7 +133,7 @@
 
         <article id="compare-parameters" class="resource-analysis" aria-labelledby="compare-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-compare" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :compare_parameters %>
             <h3 id="compare-heading">Compare Parameters</h3>
           </div>
           <p>
@@ -155,7 +155,7 @@
       <div class="resources-analysis-grid">
         <article id="rnaseq-two-condition" class="resource-analysis" aria-labelledby="rnaseq-two-condition-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-compare" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :rnaseq_two_condition %>
             <h3 id="rnaseq-two-condition-heading">Compare Two Conditions</h3>
           </div>
           <p>
@@ -170,7 +170,7 @@
 
         <article id="rnaseq-time-course" class="resource-analysis" aria-labelledby="rnaseq-time-course-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-curve" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :rnaseq_time_course %>
             <h3 id="rnaseq-time-course-heading">Change Over Time</h3>
           </div>
           <p>
@@ -185,7 +185,7 @@
 
         <article id="rnaseq-condition-by-time" class="resource-analysis" aria-labelledby="rnaseq-condition-by-time-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-hypothesis" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :rnaseq_condition_by_time %>
             <h3 id="rnaseq-condition-by-time-heading">Compare Conditions Over Time</h3>
           </div>
           <p>
@@ -200,7 +200,7 @@
 
         <article id="rnaseq-gaussian-process" class="resource-analysis" aria-labelledby="rnaseq-gaussian-process-heading">
           <div class="resource-analysis-heading">
-            <span class="analysis-icon icon-stats" aria-hidden="true"></span>
+            <%= render "shared/analysis_icon", name: :rnaseq_gaussian_process %>
             <h3 id="rnaseq-gaussian-process-heading">Compare Conditions Over Time (Gaussian Process)</h3>
           </div>
           <p>
@@ -220,6 +220,22 @@
         Each RNA-seq analysis takes a count matrix and a sample sheet. An optional gene annotation table adds
         functional enrichment. Results are emailed as a zip file.
       </p>
+    </section>
+
+    <section id="full-guide" class="resources-full-guide" aria-labelledby="full-guide-heading">
+      <div class="resources-full-guide-header">
+        <div>
+          <h2 id="full-guide-heading" class="section-heading">Full Guide</h2>
+          <p>Every option and calculation, for growth and RNA-seq analyses.</p>
+        </div>
+        <a class="ds-btn ds-btn-accent" href="/docs/MicroNet_Full_Guide.pdf" download>Download PDF</a>
+      </div>
+      <object class="resources-pdf" data="/docs/MicroNet_Full_Guide.pdf" type="application/pdf" aria-label="MicroNet Full Guide">
+        <p>
+          Your browser cannot show the guide here.
+          <a href="/docs/MicroNet_Full_Guide.pdf" target="_blank" rel="noopener">Open the PDF</a> instead.
+        </p>
+      </object>
     </section>
   </main>
   <%= render "layouts/footer" %>

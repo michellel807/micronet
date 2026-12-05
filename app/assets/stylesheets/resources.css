@@ -76,7 +76,7 @@
 }
 
 .resource-analysis-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.resource-analysis-heading .analysis-icon { flex: 0 0 48px; background: var(--accent-bg); border-color: #D4E6F1; }
+.resource-analysis-heading .analysis-icon { flex: 0 0 56px; background: var(--accent-bg); border-color: #D4E6F1; }
 .resource-analysis h3 {
   font-size: var(--text-section);
   font-weight: 600;
@@ -114,7 +114,33 @@
   font-weight: 500;
 }
 
+.resources-full-guide { margin-top: 56px; scroll-margin-top: 100px; }
+.resources-full-guide-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.resources-full-guide-header .section-heading { margin-bottom: 4px; }
+.resources-full-guide-header p { margin: 0; }
+.resources-full-guide-header .ds-btn { flex: none; }
+.resources-pdf {
+  display: block;
+  width: 100%;
+  height: 80vh;
+  min-height: 480px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--sh-sm);
+}
+.resources-pdf p { padding: 24px; }
+
 @media (max-width: 760px) {
+  .resources-full-guide { margin-top: 40px; }
+  .resources-full-guide-header { flex-direction: column; align-items: stretch; }
+  .resources-pdf { height: 70vh; min-height: 360px; }
   .resources-main { width: calc(100% - 40px); padding: 32px 0 48px; }
   .resources-main h1 { font-size: 26px; }
   .resources-main .section-heading { font-size: 23px; }

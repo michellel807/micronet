@@ -27,7 +27,7 @@
           <section class="analysis-section">
             <label class="analysis-card">
               <%= check_box_tag 'chart_types[]', 'raw_data', @selected_chart_types.include?('raw_data'), class: 'analysis-toggle' %>
-              <span class="analysis-icon icon-bars"></span>
+              <%= render "shared/analysis_icon", name: :raw_data %>
               <span class="analysis-copy">
                 <span class="analysis-title">Raw Data Plot</span>
                 <span class="analysis-description">Generate a growth curve for each well in the experimental design.</span>
@@ -40,7 +40,7 @@
           <section class="analysis-section">
             <label class="analysis-card">
               <%= check_box_tag 'chart_types[]', 'gp_plot', @selected_chart_types.include?('gp_plot'), class: 'analysis-toggle', disabled: @mapping_file_paths.blank? %>
-              <span class="analysis-icon icon-curve"></span>
+              <%= render "shared/analysis_icon", name: :gp_plot %>
               <span class="analysis-copy">
                 <span class="analysis-title">Gaussian Process Plot</span>
                 <span class="analysis-description">Plot growth curves for selected conditions, with optional replicate pooling.</span>
@@ -81,7 +81,7 @@
           <section class="analysis-section">
             <label class="analysis-card">
               <%= check_box_tag 'chart_types[]', 'fit_stats', @selected_chart_types.include?('fit_stats'), class: 'analysis-toggle' %>
-              <span class="analysis-icon icon-stats"></span>
+              <%= render "shared/analysis_icon", name: :fit_stats %>
               <span class="analysis-copy">
                 <span class="analysis-title">Fit Statistics</span>
                 <span class="analysis-description">Summarize AUC, growth rate, carrying capacity, lag time, and doubling time.</span>
@@ -129,7 +129,7 @@
           <section class="analysis-section">
             <label class="analysis-card">
               <%= check_box_tag 'chart_types[]', 'heatmap_plot', @selected_chart_types.include?('heatmap_plot'), class: 'analysis-toggle', disabled: @mapping_file_paths.blank? %>
-              <span class="analysis-icon icon-grid"></span>
+              <%= render "shared/analysis_icon", name: :heatmap %>
               <span class="analysis-copy">
                 <span class="analysis-title">Heatmap Plot</span>
                 <span class="analysis-description">Visualize fit statistics across selected conditions and axes.</span>
@@ -161,7 +161,7 @@
           <section class="analysis-section">
             <label class="analysis-card">
               <%= check_box_tag 'chart_types[]', 'test-hypothesis', @selected_chart_types.include?('test-hypothesis'), class: 'analysis-toggle', disabled: @mapping_file_paths.blank? %>
-              <span class="analysis-icon icon-hypothesis"></span>
+              <%= render "shared/analysis_icon", name: :test_hypothesis %>
               <span class="analysis-copy">
                 <span class="analysis-title">Test Hypothesis</span>
                 <span class="analysis-description">Compare differential growth with log Bayes Factor scores and OD differences.</span>
@@ -201,7 +201,7 @@
           <section class="analysis-section">
             <label class="analysis-card">
               <%= check_box_tag 'chart_types[]', 'compare-parameters', @selected_chart_types.include?('compare-parameters'), class: 'analysis-toggle', disabled: @mapping_file_paths.blank? %>
-              <span class="analysis-icon icon-compare"></span>
+              <%= render "shared/analysis_icon", name: :compare_parameters %>
               <span class="analysis-copy">
                 <span class="analysis-title">Compare Parameters</span>
                 <span class="analysis-description">Compare growth parameters between two conditions of a variable.</span>
