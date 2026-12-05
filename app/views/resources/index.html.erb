@@ -223,20 +223,110 @@
     </section>
 
     <section id="full-guide" class="resources-full-guide" aria-labelledby="full-guide-heading">
-      <div class="resources-full-guide-header">
-        <div>
-          <h2 id="full-guide-heading" class="section-heading">Full Guide</h2>
-          <p>Every option and calculation, for growth and RNA-seq analyses.</p>
-        </div>
-        <a class="ds-btn ds-btn-accent" href="/docs/MicroNet_Full_Guide.pdf" download>Download PDF</a>
-      </div>
-      <object class="resources-pdf" data="/docs/MicroNet_Full_Guide.pdf" type="application/pdf" aria-label="MicroNet Full Guide">
-        <p>
-          Your browser cannot show the guide here.
-          <a href="/docs/MicroNet_Full_Guide.pdf" target="_blank" rel="noopener">Open the PDF</a> instead.
+      <h2 id="full-guide-heading" class="section-heading">Full Guide</h2>
+      <p>Every option and calculation, for growth and RNA-seq analyses.</p>
+      <a class="ds-btn ds-btn-accent resources-download" href="/docs/MicroNet_Full_Guide.pdf" download>Download PDF</a>
+      <div class="resources-document" data-pdf="/docs/MicroNet_Full_Guide.pdf" tabindex="0"
+           role="document" aria-label="MicroNet Full Guide">
+        <p class="resources-document-fallback" data-pdf-status>
+          Loading the guide… If it does not appear,
+          <a href="/docs/MicroNet_Full_Guide.pdf" target="_blank" rel="noopener">open the PDF</a>.
         </p>
-      </object>
+      </div>
     </section>
   </main>
   <%= render "layouts/footer" %>
 </div>
+
+<script type="module">
+  // Draws each page of the guide PDF into the page (no browser viewer chrome), with a
+  // text layer so the text can be selected and searched. PDF.js is vendored in public/vendor/pdfjs.
+  import * as pdfjs from "/vendor/pdfjs/pdf.min.mjs";
+  pdfjs.GlobalWorkerOptions.workerSrc = "/vendor/pdfjs/pdf.worker.min.mjs";
+
+  const box = document.querySelector(".resources-document[data-pdf]");
+  if (box) {
+    const status = box.querySelector("[data-pdf-status]");
+    let documentPromise = null;
+    let drawnWidth = 0;
+    let drawing = 0;
+
+    // Clickable links: contents entries scroll the box to their section; web links open in a new tab.
+    async function addLinks(pdf, page, viewport, sheet) {
+      for (const annotation of await page.getAnnotations({ intent: "display" })) {
+        if (annotation.subtype !== "Link" || !(annotation.url || annotation.dest)) continue;
+        const [x1, y1, x2, y2] = viewport.convertToViewportRectangle(annotation.rect);
+        const link = document.createElement("a");
+        link.className = "resources-document-link";
+        Object.assign(link.style, { left: `${Math.min(x1, x2)}px`, top: `${Math.min(y1, y2)}px`,
+                                    width: `${Math.abs(x2 - x1)}px`, height: `${Math.abs(y2 - y1)}px` });
+        if (annotation.url) {
+          link.href = annotation.url;
+          link.target = "_blank";
+          link.rel = "noopener";
+        } else {
+          link.href = "#";
+          link.addEventListener("click", async (event) => {
+            event.preventDefault();
+            const explicit = typeof annotation.dest === "string" ? await pdf.getDestination(annotation.dest) : annotation.dest;
+            if (!explicit) return;
+            const index = Number.isInteger(explicit[0]) ? explicit[0] : await pdf.getPageIndex(explicit[0]);
+            const target = box.children[index];
+            if (!target) return;
+            const scale = Number(target.dataset.scale);
+            const top = explicit[1]?.name === "XYZ" && explicit[3] != null ? explicit[3] : Number(target.dataset.top);
+            box.scrollTo({ top: target.offsetTop - box.offsetTop + (Number(target.dataset.top) - top) * scale - 8 });
+          });
+        }
+        sheet.append(link);
+      }
+    }
+
+    async function draw() {
+      const style = getComputedStyle(box);
+      const width = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      if (width <= 0 || Math.abs(width - drawnWidth) < 8) return;
+      drawnWidth = width;
+      const run = ++drawing;
+      const pdf = await (documentPromise ||= pdfjs.getDocument(box.dataset.pdf).promise);
+      const pages = [];
+      for (let number = 1; number <= pdf.numPages; number++) {
+        const page = await pdf.getPage(number);
+        if (run !== drawing) return;
+        const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
+        const ratio = window.devicePixelRatio || 1;
+        const sheet = document.createElement("div");
+        sheet.className = "resources-document-page";
+        sheet.style.setProperty("--scale-factor", viewport.scale);
+        sheet.style.width = `${viewport.width}px`;
+        sheet.style.height = `${viewport.height}px`;
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.floor(viewport.width * ratio);
+        canvas.height = Math.floor(viewport.height * ratio);
+        canvas.setAttribute("aria-hidden", "true");
+        const text = document.createElement("div");
+        text.className = "textLayer";
+        sheet.append(canvas, text);
+        pages.push(sheet);
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport,
+                            transform: ratio === 1 ? null : [ratio, 0, 0, ratio, 0, 0] }).promise;
+        await new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport }).render();
+        sheet.dataset.scale = viewport.scale;
+        sheet.dataset.top = page.view[3];
+        addLinks(pdf, page, viewport, sheet);
+        if (run !== drawing) return;
+        if (number === 1) box.replaceChildren(sheet); else box.append(sheet);
+      }
+    }
+
+    draw().catch(() => {
+      status.textContent = "The guide could not be shown here. ";
+      const link = document.createElement("a");
+      link.href = box.dataset.pdf;
+      link.textContent = "Open the PDF";
+      status.append(link, ".");
+    });
+    let timer;
+    new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(() => draw().catch(() => {}), 200); }).observe(box);
+  }
+</script>
