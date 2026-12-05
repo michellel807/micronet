@@ -178,6 +178,78 @@
         analysis is reported as failed.
       </p>
     </section>
+
+    <section id="rnaseq" class="resources-analyses resources-rnaseq" aria-labelledby="rnaseq-heading">
+      <h2 id="rnaseq-heading" class="section-heading">RNA-seq Analyses</h2>
+      <div class="resources-analysis-grid">
+        <article id="rnaseq-two-condition" class="resource-analysis" aria-labelledby="rnaseq-two-condition-heading">
+          <div class="resource-analysis-heading">
+            <span class="analysis-icon icon-compare" aria-hidden="true"></span>
+            <h3 id="rnaseq-two-condition-heading">Compare Two Conditions</h3>
+          </div>
+          <p>
+            DESeq2 tests which genes differ between a test condition and a reference, such as treated
+            and control. You can set a log2 fold-change cutoff and adjust for covariates such as batch.
+          </p>
+          <p>
+            The results include tables of all and significant genes with PCA, MA and volcano plots.
+            Each condition needs at least <%= RnaSeq::Inputs::MIN_REPLICATES %> replicates.
+          </p>
+        </article>
+
+        <article id="rnaseq-time-course" class="resource-analysis" aria-labelledby="rnaseq-time-course-heading">
+          <div class="resource-analysis-heading">
+            <span class="analysis-icon icon-curve" aria-hidden="true"></span>
+            <h3 id="rnaseq-time-course-heading">Change Over Time</h3>
+          </div>
+          <p>
+            A DESeq2 likelihood ratio test finds genes that change across time points, in one condition
+            or across all samples. The top genes are plotted over time.
+          </p>
+          <p>
+            Optionally, the significant genes are grouped into clusters with similar patterns, and each
+            cluster gets a smooth Gaussian process curve.
+          </p>
+        </article>
+
+        <article id="rnaseq-condition-by-time" class="resource-analysis" aria-labelledby="rnaseq-condition-by-time-heading">
+          <div class="resource-analysis-heading">
+            <span class="analysis-icon icon-hypothesis" aria-hidden="true"></span>
+            <h3 id="rnaseq-condition-by-time-heading">Compare Conditions Over Time</h3>
+          </div>
+          <p>
+            A DESeq2 likelihood ratio test finds genes whose change over time differs between a test
+            condition and a reference. Both conditions need samples at every time point.
+          </p>
+          <p>
+            Optional clustering draws each cluster’s curve in both conditions and the difference
+            between them.
+          </p>
+        </article>
+
+        <article id="rnaseq-gaussian-process" class="resource-analysis" aria-labelledby="rnaseq-gaussian-process-heading">
+          <div class="resource-analysis-heading">
+            <span class="analysis-icon icon-stats" aria-hidden="true"></span>
+            <h3 id="rnaseq-gaussian-process-heading">Compare Conditions Over Time (Gaussian Process)</h3>
+          </div>
+          <p>
+            A test based on B-GREAT (Tonner et al., <em>Genome Research</em>, 2017). The most variable
+            genes are clustered without using the conditions. Each cluster is then tested by comparing one
+            shared Gaussian process curve with separate curves for the two conditions, giving a log Bayes factor.
+          </p>
+          <p>
+            P-values come from shuffling the condition labels (up to <%= RnaSeq::Configuration::DEFAULT_PERMUTATIONS %>
+            shuffles by default) and are adjusted across clusters. The results show when the conditions start
+            to differ, and swapping which condition is the reference gives the same result. Time points
+            must be numbers, with at least 3.
+          </p>
+        </article>
+      </div>
+      <p class="resources-rnaseq-note">
+        Each RNA-seq analysis takes a count matrix and a sample sheet. An optional gene annotation table adds
+        functional enrichment. Results are emailed as a zip file.
+      </p>
+    </section>
   </main>
   <%= render "layouts/footer" %>
 </div>

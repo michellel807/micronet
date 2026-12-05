@@ -106,6 +106,14 @@
 }
 .resources-method-note p { font-size: var(--text-description); }
 
+.resources-rnaseq { margin-top: 56px; scroll-margin-top: 100px; }
+.resources-main .resources-rnaseq-note {
+  margin: 20px 0 0;
+  color: var(--tx-3);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+
 @media (max-width: 760px) {
   .resources-main { width: calc(100% - 40px); padding: 32px 0 48px; }
   .resources-main h1 { font-size: 26px; }
@@ -115,4 +123,5 @@
   .resource-analysis { padding: 20px; }
   .resource-analysis-heading { gap: 12px; }
   .resources-method-note { margin-top: 32px; }
+  .resources-rnaseq { margin-top: 40px; }
 }
